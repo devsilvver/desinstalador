@@ -38,9 +38,10 @@ namespace DesinstaladorCompleto
         private readonly CardPanel details;
         private readonly Panel emptyPanel, infoPanel;
         private readonly PictureBox picIcon;
-        private readonly Label lblName, lblPublisher;
-        private readonly Label[] infoValues = new Label[6];
-        private readonly Label[] infoLabels = new Label[6];
+        private readonly Label lblName;
+        private readonly LineLabel lblPublisher;
+        private readonly LineLabel[] infoValues = new LineLabel[6];
+        private readonly LineLabel[] infoLabels = new LineLabel[6];
         private readonly ModernButton btnUninstall, btnForce, btnOpenFolder, btnDetails;
         private readonly Label lblSafety, shield;
         private int separatorY;
@@ -56,7 +57,7 @@ namespace DesinstaladorCompleto
 
         private List<InstalledProgram> programs = new List<InstalledProgram>();
         private Filter filter = Filter.Todos;
-        private bool loading;
+        private bool loading, storeLoaded;
 
         public MainForm()
         {
@@ -67,7 +68,7 @@ namespace DesinstaladorCompleto
             ForeColor = Theme.Text;
             StartPosition = FormStartPosition.CenterScreen;
             Size = new Size(S(1260), S(800));
-            MinimumSize = new Size(S(980), S(620));
+            MinimumSize = new Size(S(980), S(690));
             KeyPreview = true;
             if (Program.AppIcon != null) Icon = Program.AppIcon;
 
@@ -99,12 +100,13 @@ namespace DesinstaladorCompleto
 
             // ================================================== barra de ferramentas
             toolbar = new Panel { Dock = DockStyle.Top, Height = S(66), BackColor = Theme.Background };
-            search = new SearchBox("Pesquisar por nome ou editor...  (Ctrl+F)") { Width = S(380) };
+            search = new SearchBox("Pesquisar programas") { Width = S(380) };
             segAll = new ModernButton { Kind = ButtonKind.Segment, Text = "Todos", AutoSize = true, Checked = true };
             segPrograms = new ModernButton { Kind = ButtonKind.Segment, Glyph = Glyphs.App, Text = "Programas", AutoSize = true };
             segStore = new ModernButton { Kind = ButtonKind.Segment, Glyph = Glyphs.Store, Text = "Microsoft Store", AutoSize = true };
             foreach (var b in new[] { segAll, segPrograms, segStore }) b.PreferredHeight = S(38);
             tglSystem = new ToggleSwitch { Text = "Componentes do sistema" };
+            tips.SetToolTip(search.Input, "Pesquisar por nome ou editor (Ctrl+F)");
             tips.SetToolTip(tglSystem, "Mostra também componentes ocultos, atualizações e partes do Windows");
             lblCount = new Label { AutoSize = true, ForeColor = Theme.TextMuted, Font = Theme.Small, BackColor = Theme.Background };
             toolbar.Controls.AddRange(new Control[] { search, segAll, segPrograms, segStore, tglSystem, lblCount });
@@ -116,10 +118,12 @@ namespace DesinstaladorCompleto
             lv = new ModernListView { Dock = DockStyle.Fill, MultiSelect = false };
             lv.SetRowHeight(S(52));
             lv.Columns.Add("Programa", S(380));
-            lv.Columns.Add("Versão", S(130));
-            lv.Columns.Add("Tamanho", S(95), HorizontalAlignment.Right);
+            lv.Columns.Add("Versão", S(125));
+            lv.Columns.Add("Tamanho", S(90), HorizontalAlignment.Right);
             lv.Columns.Add("Instalado em", S(115));
-            lv.Columns.Add("Tipo", S(120));
+            lv.Columns.Add("Tipo", S(110));
+            lv.MinFirstColumn = S(230);
+            lv.HideOrder = new[] { 3, 2 };   // data e tamanho também aparecem no painel de detalhes
             lv.SortColumn = 0;
             lblListEmpty = new Label
             {
@@ -127,6 +131,7 @@ namespace DesinstaladorCompleto
                 BackColor = Theme.Surface, Text = "Carregando programas instalados...", Visible = true
             };
             listCard.Controls.Add(lv);
+            listCard.Controls.Add(new SlimScrollBar(lv));
             listCard.Controls.Add(lblListEmpty);
             lblListEmpty.BringToFront();
 
@@ -157,13 +162,13 @@ namespace DesinstaladorCompleto
             infoPanel = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface, Visible = false };
             picIcon = new PictureBox { Size = new Size(S(52), S(52)), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Theme.Surface };
             lblName = new Label { Font = Theme.Heading, ForeColor = Theme.Text, AutoSize = false, AutoEllipsis = true, UseMnemonic = false };
-            lblPublisher = new Label { ForeColor = Theme.TextMuted, AutoSize = false, AutoEllipsis = true, UseMnemonic = false };
+            lblPublisher = new LineLabel { ForeColor = Theme.TextMuted, BackColor = Theme.Surface };
             infoPanel.Controls.AddRange(new Control[] { picIcon, lblName, lblPublisher });
             string[] captions = { "Versão", "Tamanho", "Instalado em", "Tipo", "Origem", "Local" };
             for (int i = 0; i < captions.Length; i++)
             {
-                infoLabels[i] = new Label { Text = captions[i], ForeColor = Theme.TextMuted, AutoSize = false, TextAlign = ContentAlignment.MiddleLeft };
-                infoValues[i] = new Label { ForeColor = Theme.Text, AutoSize = false, AutoEllipsis = true, UseMnemonic = false, TextAlign = ContentAlignment.MiddleLeft };
+                infoLabels[i] = new LineLabel { Text = captions[i], ForeColor = Theme.TextMuted, BackColor = Theme.Surface };
+                infoValues[i] = new LineLabel { ForeColor = Theme.Text, BackColor = Theme.Surface, PathEllipsis = captions[i] == "Local" };
                 infoPanel.Controls.Add(infoLabels[i]);
                 infoPanel.Controls.Add(infoValues[i]);
             }
@@ -309,7 +314,7 @@ namespace DesinstaladorCompleto
         {
             int x = S(20), h = S(38);
             int y = (toolbar.Height - h) / 2 + S(2);
-            search.SetBounds(x, y, Math.Min(S(380), Math.Max(S(220), toolbar.Width - S(760))), h);
+            search.SetBounds(x, y, Math.Min(S(380), Math.Max(S(220), toolbar.Width - S(745))), h);
             x = search.Right + S(14);
             foreach (ModernButton b in new[] { segAll, segPrograms, segStore })
             {
@@ -328,10 +333,22 @@ namespace DesinstaladorCompleto
             int w = infoPanel.ClientSize.Width;
             int h = infoPanel.ClientSize.Height;
             if (w <= 0) return;
+            // Janela baixa: ícone ao lado do nome e sem a frase do rodapé, para sobrar lugar para as informações
+            const int rows = 6;
+            bool compact = h < S(122 + 8 + 26 * rows + 4 + 48 + 46 + 40 + 40 + 36 + 4 * 8);
             picIcon.Location = new Point(0, 0);
-            int nameH = TextRenderer.MeasureText(lblName.Text ?? "", lblName.Font, new Size(w, S(200)), TextFormatFlags.WordBreak).Height;
-            lblName.SetBounds(0, picIcon.Bottom + S(10), w, Math.Min(S(56), Math.Max(S(26), nameH + S(2))));
-            lblPublisher.SetBounds(0, lblName.Bottom + S(2), w, S(20));
+            if (compact)
+            {
+                int nx = picIcon.Right + S(12);
+                lblName.SetBounds(nx - S(3), S(2), w - nx + S(3), S(26));
+                lblPublisher.SetBounds(nx, lblName.Bottom, w - nx, S(20));
+            }
+            else
+            {
+                int nameH = TextRenderer.MeasureText(lblName.Text ?? "", lblName.Font, new Size(w, S(200)), TextFormatFlags.WordBreak).Height;
+                lblName.SetBounds(-S(3), picIcon.Bottom + S(10), w + S(3), Math.Min(S(56), Math.Max(S(26), nameH + S(2))));   // o Label tem uma margem interna de 3 px
+                lblPublisher.SetBounds(0, lblName.Bottom + S(2), w, S(20));
+            }
             separatorY = lblPublisher.Bottom + S(12);
             int y = separatorY + S(8);
             for (int i = 0; i < infoLabels.Length; i++)
@@ -345,7 +362,8 @@ namespace DesinstaladorCompleto
             int by = h;
             lblSafety.SetBounds(S(26), by - S(38), w - S(26), S(38));
             shield.SetBounds(0, by - S(38), S(22), S(24));
-            by -= S(48);
+            lblSafety.Visible = shield.Visible = !compact;
+            if (!compact) by -= S(48);
             foreach (ModernButton b in new[] { btnDetails, btnOpenFolder, btnForce, btnUninstall })
             {
                 b.SetBounds(0, by - b.PreferredHeight, w, b.PreferredHeight);
@@ -388,13 +406,17 @@ namespace DesinstaladorCompleto
                 SetCount("Carregando programas...");
                 if (programs.Count == 0) ShowListMessage("Carregando programas instalados...");
                 List<InstalledProgram> win = await Task.Run(() => ProgramScanner.GetWin32Programs());
-                programs = win;
+                // Ao recarregar, mantém os aplicativos da Store na tela até a lista nova chegar
+                programs = win.Concat(programs.Where(p => p.Kind == ProgramKind.StoreApp)).ToList();
                 ApplyFilter();
 
                 SetCount("Carregando aplicativos da Microsoft Store...");
                 List<InstalledProgram> store = await Task.Run(() => ProgramScanner.GetStorePrograms());
                 programs = win.Concat(store).ToList();
+                storeLoaded = true;
+                int pos = lv.GetScroll().Pos;
                 ApplyFilter();
+                lv.ScrollTo(pos);   // os aplicativos da Store chegam depois: não devolve ao topo quem já estava rolando
 
                 SetCount("Carregando ícones...");
                 List<InstalledProgram> snapshot = programs;
@@ -497,6 +519,8 @@ namespace DesinstaladorCompleto
             }
             lv.ListViewItemSorter = new ItemComparer(lv.SortColumn, lv.SortAscending);
             lv.EndUpdate();
+            lv.CheckScroll();
+            lv.RefreshHot();
             if (PreviewSelect != null && lv.SelectedItems.Count == 0)
                 foreach (ListViewItem it in lv.Items)
                     if (it.Text.IndexOf(PreviewSelect, StringComparison.OrdinalIgnoreCase) >= 0) { it.Selected = true; break; }
@@ -525,9 +549,9 @@ namespace DesinstaladorCompleto
         private void UpdateCounts()
         {
             var bv = BaseView().ToList();
-            segAll.Text = "Todos  " + bv.Count;
+            segAll.Text = storeLoaded ? "Todos  " + bv.Count : "Todos";
             segPrograms.Text = "Programas  " + bv.Count(p => p.Kind != ProgramKind.StoreApp);
-            segStore.Text = "Microsoft Store  " + bv.Count(p => p.Kind == ProgramKind.StoreApp);
+            segStore.Text = storeLoaded ? "Microsoft Store  " + bv.Count(p => p.Kind == ProgramKind.StoreApp) : "Microsoft Store";
             if (!loading) lblCount.Text = lv.Items.Count + " exibido(s)";
             LayoutToolbar();
         }
@@ -547,10 +571,18 @@ namespace DesinstaladorCompleto
 
         private static string FormatDate(string d)
         {
+            DateTime? dt = ParseDate(d);
+            return dt != null ? dt.Value.ToString("dd/MM/yyyy") : d ?? "";
+        }
+
+        /// <summary>O padrão é "20261215", mas alguns instaladores gravam no formato regional ("3/2/2026").</summary>
+        private static DateTime? ParseDate(string d)
+        {
             DateTime dt;
-            if (!string.IsNullOrEmpty(d) && DateTime.TryParseExact(d.Trim(), "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out dt))
-                return dt.ToString("dd/MM/yyyy");
-            return d ?? "";
+            if (string.IsNullOrWhiteSpace(d)) return null;
+            if (DateTime.TryParseExact(d.Trim(), "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out dt)) return dt;
+            if (DateTime.TryParse(d.Trim(), CultureInfo.CurrentCulture, DateTimeStyles.None, out dt)) return dt;
+            return null;
         }
 
         private InstalledProgram Selected()
@@ -634,7 +666,7 @@ namespace DesinstaladorCompleto
                 switch (col)
                 {
                     case 2: r = pa.EstimatedSizeKB.CompareTo(pb.EstimatedSizeKB); break;
-                    case 3: r = string.CompareOrdinal(pa.InstallDate ?? "", pb.InstallDate ?? ""); break;
+                    case 3: r = Nullable.Compare(ParseDate(pa.InstallDate), ParseDate(pb.InstallDate)); break;
                     default: r = string.Compare(a.SubItems[Math.Max(0, col)].Text, b.SubItems[Math.Max(0, col)].Text, StringComparison.CurrentCultureIgnoreCase); break;
                 }
                 return asc ? r : -r;

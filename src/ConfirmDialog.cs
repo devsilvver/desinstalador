@@ -56,12 +56,13 @@ namespace DesinstaladorCompleto
             // ---- caixa explicando o que vai acontecer
             string body = forced
                 ? "O desinstalador do programa NÃO será executado.\n\nSerá feita apenas a busca por resquícios (pastas, registro, atalhos, serviços, tarefas...). Você verá a lista e escolherá o que excluir."
-                : "1.  O desinstalador do próprio programa será executado.\n2.  Depois, procuramos resquícios (pastas, registro, atalhos, serviços...).\n3.  Você revisa a lista e escolhe o que excluir. Nada é apagado sem confirmação.";
+                : "1.  O desinstalador do próprio programa será executado.\n2.  Depois, procuramos resquícios (pastas, registro, atalhos, serviços...).\n3.  Você revisa a lista e escolhe o que será excluído.";
             var info = new InfoBox(forced ? Glyphs.Warning : Glyphs.Info, body,
                 forced ? Theme.WarningLight : Theme.AccentSoft, forced ? Theme.WarningDark : Theme.Accent)
             {
-                Location = new Point(pad, pad + S(80)), Size = new Size(w, S(118))
+                Location = new Point(pad, pad + S(80)), Width = w
             };
+            info.Height = info.HeightForText();
 
             // ---- opções
             int oy = info.Bottom + S(20);
@@ -102,7 +103,7 @@ namespace DesinstaladorCompleto
             CancelButton = btnCancel;
 
             Controls.AddRange(new Control[] { pic, kicker, name, lblMeta, info, tglRestore, restoreDesc, tglSilent, silentDesc, footer });
-            if (forced) ClientSize = new Size(ClientSize.Width, ClientSize.Height - S(58));
+            ClientSize = new Size(ClientSize.Width, (forced ? restoreDesc.Bottom : silentDesc.Bottom) + S(24) + footer.Height);
             Shown += (s, e) => btnOk.Focus();
 
             FormClosing += (s, e) =>
@@ -134,6 +135,13 @@ namespace DesinstaladorCompleto
                 BackColor = Theme.Surface;
             }
 
+            private const TextFormatFlags Flags = TextFormatFlags.WordBreak | TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPrefix;
+
+            public int HeightForText()
+            {
+                return Math.Max(S(54), TextRenderer.MeasureText(text, Theme.Body, new Size(Width - S(66), 10000), Flags).Height + S(34));
+            }
+
             protected override void OnPaint(PaintEventArgs e)
             {
                 Graphics g = e.Graphics;
@@ -141,8 +149,7 @@ namespace DesinstaladorCompleto
                 g.Clear(BackColor);
                 Theme.FillRound(g, new Rectangle(0, 0, Width, Height), S(10), bg);
                 Theme.DrawGlyph(g, glyph, 14f, fg, new Rectangle(S(14), S(14), S(26), S(26)));
-                TextRenderer.DrawText(g, text, Theme.Body, new Rectangle(S(52), S(16), Width - S(66), Height - S(24)), Theme.Text,
-                    TextFormatFlags.WordBreak | TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(g, text, Theme.Body, new Rectangle(S(52), S(16), Width - S(66), Height - S(24)), Theme.Text, Flags);
             }
         }
     }

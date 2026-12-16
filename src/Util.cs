@@ -159,6 +159,31 @@ namespace DesinstaladorCompleto
             return Normalize(s);
         }
 
+        private static readonly Regex KnownFolderRx = new Regex(@"^(W~)?(?<id>\{[0-9A-Fa-f-]{36}\})(?<rest>[\\/].*)?$");
+
+        /// <summary>O Windows grava alguns caminhos como "{GUID da pasta}\App\app.exe"; devolve o caminho de verdade.</summary>
+        public static string ExpandKnownFolder(string text)
+        {
+            Match m = KnownFolderRx.Match(text ?? "");
+            Guid id;
+            if (!m.Success || !Guid.TryParse(m.Groups["id"].Value, out id)) return text;
+            string root = NativeMethods.KnownFolderPath(id);
+            return root == null ? text : root.TrimEnd('\\') + m.Groups["rest"].Value.Replace('/', '\\');
+        }
+
+        /// <summary>ROT13, usado pelo Windows no histórico de programas abertos (UserAssist).</summary>
+        public static string Rot13(string s)
+        {
+            var sb = new StringBuilder(s.Length);
+            foreach (char c in s)
+            {
+                if (c >= 'a' && c <= 'z') sb.Append((char)('a' + (c - 'a' + 13) % 26));
+                else if (c >= 'A' && c <= 'Z') sb.Append((char)('A' + (c - 'A' + 13) % 26));
+                else sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
         public static string FileNameNoExt(string path)
         {
             try { return Path.GetFileNameWithoutExtension(path) ?? ""; } catch { return ""; }

@@ -29,7 +29,8 @@ namespace DesinstaladorCompleto
         private readonly Stepper stepper;
         private readonly ThinProgress progress;
         private readonly Panel listHeader;
-        private readonly Label lblListTitle, lblListSub;
+        private readonly Label lblListTitle;
+        private readonly LineLabel lblListSub;
         private readonly ToggleSwitch tglRecycle;
         private readonly ModernListView lv;
         private readonly Panel overlay;
@@ -37,14 +38,14 @@ namespace DesinstaladorCompleto
         private readonly Label overlayTitle, overlayText;
         private readonly ModernButton overlayButton;
         private readonly Panel logPanel;
-        private readonly TextBox txtLog;
+        private readonly LogBox txtLog;
         private readonly Panel footer;
         private readonly ModernButton btnAll, btnNone, btnHigh, btnOpen, btnLog, btnStop, btnDelete, btnClose;
-        private readonly Label lblSummary;
 
         private CancellationTokenSource waitCts;
         private bool runningUninstaller, deleting, scanning, working, abandoned;
         private string lastBackupDir;
+        private bool installDirKnown;
 
         public UninstallForm(InstalledProgram program, bool forced, UninstallOptions options, Bitmap programIcon)
         {
@@ -81,18 +82,22 @@ namespace DesinstaladorCompleto
                 lblTitle.SetBounds(S(92), S(22), w, S(28));
                 lblStep.SetBounds(S(92), S(54), w, S(22));
             };
-            progress = new ThinProgress { Dock = DockStyle.Top };
+            progress = new ThinProgress { Dock = DockStyle.Top, BackColor = Theme.Background };
 
             // ================================================== corpo
             var body = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Background, Padding = new Padding(S(20), S(16), S(20), S(14)) };
             var card = new CardPanel { Dock = DockStyle.Fill, Padding = new Padding(S(6), S(4), S(6), S(6)) };
 
             listHeader = new Panel { Dock = DockStyle.Top, Height = S(64), BackColor = Theme.Surface };
-            lblListTitle = new Label { Text = "Resquícios encontrados", Font = Theme.Heading, ForeColor = Theme.Text, AutoSize = true, Location = new Point(S(14), S(10)) };
-            lblListSub = new Label { Text = "Aguardando...", ForeColor = Theme.TextMuted, Font = Theme.Small, AutoSize = true, Location = new Point(S(15), S(38)) };
+            lblListTitle = new Label { Text = "Resquícios", Font = Theme.Heading, ForeColor = Theme.Text, AutoSize = true, Location = new Point(S(11), S(8)) };
+            lblListSub = new LineLabel { Text = "Aguardando...", ForeColor = Theme.TextMuted, BackColor = Theme.Surface, Font = Theme.Small };
             tglRecycle = new ToggleSwitch { Text = "Enviar para a Lixeira (recomendado)", Checked = true };
             listHeader.Controls.AddRange(new Control[] { lblListTitle, lblListSub, tglRecycle });
-            listHeader.Resize += (s, e) => tglRecycle.Location = new Point(listHeader.Width - tglRecycle.Width - S(14), S(18));
+            listHeader.Resize += (s, e) =>
+            {
+                tglRecycle.Location = new Point(listHeader.Width - tglRecycle.Width - S(14), S(6));
+                lblListSub.SetBounds(S(14), S(36), listHeader.Width - S(28), S(20));
+            };
             listHeader.Paint += PaintLegend;
 
             lv = new ModernListView { Dock = DockStyle.Fill, ShowGroups = true, ShowItemToolTips = true, HeaderStyle = ColumnHeaderStyle.Nonclickable };
@@ -100,6 +105,7 @@ namespace DesinstaladorCompleto
             lv.Columns.Add("Item", S(600));
             lv.Columns.Add("Confiança", S(110));
             lv.Columns.Add("Tamanho", S(100), HorizontalAlignment.Right);
+            lv.MinFirstColumn = S(400);
 
             overlay = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface };
             overlayBadge = new GlyphBadge { Size = new Size(S(72), S(72)) };
@@ -111,18 +117,16 @@ namespace DesinstaladorCompleto
             overlay.Resize += (s, e) => LayoutOverlay();
 
             card.Controls.Add(lv);
+            card.Controls.Add(new SlimScrollBar(lv));
             card.Controls.Add(overlay);
             card.Controls.Add(listHeader);
             overlay.BringToFront();
 
             logPanel = new Panel { Dock = DockStyle.Bottom, Height = S(170), BackColor = Theme.Background, Padding = new Padding(0, S(12), 0, 0), Visible = false };
             var logCard = new CardPanel { Dock = DockStyle.Fill, Padding = new Padding(S(12), S(8), S(8), S(8)) };
-            txtLog = new TextBox
-            {
-                Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None,
-                Font = new Font("Consolas", 9F), BackColor = Theme.Surface, ForeColor = Theme.TextMuted, WordWrap = false
-            };
+            txtLog = new LogBox { Dock = DockStyle.Fill, Font = new Font("Consolas", 9F), BackColor = Theme.Surface, ForeColor = Theme.TextMuted };
             logCard.Controls.Add(txtLog);
+            logCard.Controls.Add(new SlimScrollBar(txtLog));
             logPanel.Controls.Add(logCard);
 
             body.Controls.Add(card);
@@ -131,16 +135,15 @@ namespace DesinstaladorCompleto
             // ================================================== rodapé
             footer = new Panel { Dock = DockStyle.Bottom, Height = S(72), BackColor = Theme.Surface };
             footer.Paint += (s, e) => { using (var p = new Pen(Theme.Border)) e.Graphics.DrawLine(p, 0, 0, footer.Width, 0); };
-            btnAll = new ModernButton { Kind = ButtonKind.Ghost, Glyph = Glyphs.SelectAll, Text = "Marcar todos", AutoSize = true };
-            btnNone = new ModernButton { Kind = ButtonKind.Ghost, Glyph = Glyphs.ClearSelection, Text = "Desmarcar", AutoSize = true };
-            btnHigh = new ModernButton { Kind = ButtonKind.Ghost, Glyph = Glyphs.Accept, Text = "Só confiança alta", AutoSize = true };
-            btnOpen = new ModernButton { Kind = ButtonKind.Ghost, Glyph = Glyphs.FolderOpen, Text = "Abrir local", AutoSize = true };
-            btnLog = new ModernButton { Kind = ButtonKind.Ghost, Glyph = Glyphs.List, Text = "Mostrar atividades", AutoSize = true };
+            btnAll = new ModernButton { Kind = ButtonKind.Ghost, Glyph = Glyphs.SelectAll, Text = "Marcar todos", ShortText = "Todos", AutoSize = true };
+            btnNone = new ModernButton { Kind = ButtonKind.Ghost, Glyph = Glyphs.ClearSelection, Text = "Desmarcar", ShortText = "Nenhum", AutoSize = true };
+            btnHigh = new ModernButton { Kind = ButtonKind.Ghost, Glyph = Glyphs.Accept, Text = "Só confiança alta", ShortText = "Só alta", AutoSize = true };
+            btnOpen = new ModernButton { Kind = ButtonKind.Ghost, Glyph = Glyphs.FolderOpen, Text = "Abrir local", ShortText = "Abrir", AutoSize = true };
+            btnLog = new ModernButton { Kind = ButtonKind.Ghost, Glyph = Glyphs.List, Text = "Mostrar atividades", ShortText = "Atividades", AutoSize = true };
             btnStop = new ModernButton { Kind = ButtonKind.Warning, Glyph = Glyphs.Stop, Text = "Parar de aguardar", AutoSize = true, Visible = false };
             btnDelete = new ModernButton { Kind = ButtonKind.Danger, Glyph = Glyphs.Delete, Text = "Excluir selecionados", AutoSize = true, PreferredHeight = S(42) };
             btnClose = new ModernButton { Kind = ButtonKind.Secondary, Text = "Fechar", AutoSize = true, PreferredHeight = S(42) };
-            lblSummary = new Label { AutoSize = true, Font = Theme.BodyBold, ForeColor = Theme.Text, BackColor = Theme.Surface };
-            footer.Controls.AddRange(new Control[] { btnAll, btnNone, btnHigh, btnOpen, btnLog, btnStop, lblSummary, btnDelete, btnClose });
+            footer.Controls.AddRange(new Control[] { btnAll, btnNone, btnHigh, btnOpen, btnLog, btnStop, btnDelete, btnClose });
             footer.Resize += (s, e) => LayoutFooter();
 
             Controls.Add(body);
@@ -149,6 +152,9 @@ namespace DesinstaladorCompleto
             Controls.Add(header);
 
             var tips = new ToolTip();
+            tips.SetToolTip(btnAll, "Marca todos os itens da lista");
+            tips.SetToolTip(btnNone, "Desmarca todos os itens da lista");
+            tips.SetToolTip(btnLog, "Mostra ou oculta o registro do que o programa está fazendo");
             tips.SetToolTip(btnHigh, "Marca apenas os itens que com certeza pertencem ao programa");
             tips.SetToolTip(btnOpen, "Abre o local do item selecionado (Explorer, Editor do Registro...)");
             tips.SetToolTip(btnStop, "Use se o desinstalador já terminou mas a janela continua aguardando");
@@ -180,25 +186,28 @@ namespace DesinstaladorCompleto
 
         private void LayoutFooter()
         {
-            int y = (footer.Height - S(40)) / 2;
+            // Enquanto o desinstalador roda não há o que excluir: o lugar fica para "Parar de aguardar"
+            btnDelete.Visible = !btnStop.Visible;
+            int r = footer.Width - S(20);
+            foreach (ModernButton b in new[] { btnClose, btnStop.Visible ? btnStop : btnDelete })
+            {
+                b.Size = b.GetPreferredSize(Size.Empty);
+                b.Location = new Point(r - b.Width, (footer.Height - b.Height) / 2);
+                r = b.Left - S(10);
+            }
+
+            // Os botões da esquerda usam o texto curto quando o normal não cabe
+            var left = new[] { btnAll, btnNone, btnHigh, btnOpen, btnLog };
+            foreach (ModernButton b in left) b.Compact = false;
+            if (S(16) + left.Sum(b => b.GetPreferredSize(Size.Empty).Width + S(2)) > r)
+                foreach (ModernButton b in left) b.Compact = true;
             int x = S(16);
-            foreach (ModernButton b in new[] { btnAll, btnNone, btnHigh, btnOpen, btnLog })
+            foreach (ModernButton b in left)
             {
                 b.Size = b.GetPreferredSize(Size.Empty);
                 b.Location = new Point(x, (footer.Height - b.Height) / 2);
                 x = b.Right + S(2);
             }
-            int leftEnd = x;
-            int r = footer.Width - S(20);
-            foreach (ModernButton b in new[] { btnClose, btnDelete, btnStop })
-            {
-                if (!b.Visible) continue;
-                b.Size = b.GetPreferredSize(Size.Empty);
-                b.Location = new Point(r - b.Width, (footer.Height - b.Height) / 2);
-                r = b.Left - S(10);
-            }
-            lblSummary.Location = new Point(r - lblSummary.Width - S(6), (footer.Height - lblSummary.Height) / 2);
-            lblSummary.Visible = lblSummary.Left > leftEnd + S(8);
         }
 
         private void LayoutOverlay()
@@ -223,12 +232,12 @@ namespace DesinstaladorCompleto
                 Tuple.Create("Média = provável", Theme.WarningLight, Theme.WarningDark),
                 Tuple.Create("Alta = do programa", Theme.SuccessLight, Theme.SuccessDark)
             };
-            foreach (var l in legend)
+            int[] widths = legend.Select(l => TextRenderer.MeasureText(g, l.Item1, Theme.SmallBold, Size.Empty, TextFormatFlags.NoPadding).Width + S(16)).ToArray();
+            if (x - widths.Sum() - S(6) * (widths.Length - 1) < lblListTitle.Right + S(16)) return;   // ou cabe a legenda inteira, ou nenhuma
+            for (int i = 0; i < legend.Length; i++)
             {
-                int w = TextRenderer.MeasureText(g, l.Item1, Theme.SmallBold, Size.Empty, TextFormatFlags.NoPadding).Width + S(16);
-                x -= w;
-                if (x < lblListTitle.Right + S(20)) break;
-                Theme.DrawPill(g, new Rectangle(x, S(16), w, S(30)), l.Item1, l.Item2, l.Item3);
+                x -= widths[i];
+                Theme.DrawPill(g, new Rectangle(x, tglRecycle.Top, widths[i], tglRecycle.Height), legend[i].Item1, legend[i].Item2, legend[i].Item3);
                 x -= S(6);
             }
         }
@@ -255,6 +264,7 @@ namespace DesinstaladorCompleto
         {
             logPanel.Visible = show;
             btnLog.Text = show ? "Ocultar atividades" : "Mostrar atividades";
+            if (show) txtLog.ScrollToEnd();
             LayoutFooter();
         }
 
@@ -300,6 +310,7 @@ namespace DesinstaladorCompleto
                 SetStep("Coletando informações do programa...", true);
                 Log((forced ? "Remoção forçada de: " : "Desinstalando: ") + program.DisplayName);
                 ProgramSnapshot snapshot = await Task.Run(() => ProgramSnapshot.Capture(program, LogFromThread));
+                installDirKnown = snapshot.InstallDir != null;
                 Log("Pasta de instalação: " + (snapshot.InstallDir ?? "(não identificada)") + (snapshot.InstallDirInferred ? " (deduzida)" : ""));
 
                 if (options.CreateRestorePoint)
@@ -447,11 +458,16 @@ namespace DesinstaladorCompleto
                 kv.Value.Header = kv.Key + "  (" + found.Count(i => i.Category == kv.Key) + ")";
             lv.EndUpdate();
             lv.FillFirstColumn();
+            lv.CheckScroll();
 
             if (found.Count == 0)
             {
                 stepper.Current = 3;
-                ShowOverlay(Glyphs.Check, Theme.SuccessLight, Theme.Success, "Tudo limpo!", "Nenhum resquício foi encontrado. O programa foi removido por completo.");
+                if (installDirKnown || program.Kind == ProgramKind.StoreApp)
+                    ShowOverlay(Glyphs.Check, Theme.SuccessLight, Theme.Success, "Tudo limpo!", "Nenhum resquício foi encontrado. O programa foi removido por completo.");
+                else
+                    ShowOverlay(Glyphs.Info, Theme.AccentSoft, Theme.Accent, "Nenhum resquício encontrado",
+                        "O programa não informou onde estava instalado, então a busca foi feita só pelo nome.\nPode ter sobrado algo guardado com outro nome.");
                 lblListSub.Text = "Nenhum resquício encontrado.";
                 Finish("Concluído: nenhum resquício encontrado.");
                 SetListButtons(false);
@@ -460,7 +476,7 @@ namespace DesinstaladorCompleto
             {
                 stepper.Current = 2;
                 HideOverlay();
-                Finish("Varredura concluída. Revise a lista e clique em \"Excluir selecionados\".");
+                Finish("Revise a lista e clique em \"Excluir selecionados\".");
                 SetListButtons(true);
                 lv.Focus();
             }
@@ -538,8 +554,8 @@ namespace DesinstaladorCompleto
                     Theme.DrawGlyph(g, glyph, 12f, gc, gr);
                     int tx = gr.Right + S(12);
                     int mid = b.Y + b.Height / 2;
-                    TextRenderer.DrawText(g, it.Display, Theme.Body, new Rectangle(tx, b.Y, b.Right - tx - S(8), mid - b.Y + S(1)),
-                        it.Marked ? Theme.Text : Theme.TextMuted, common | TextFormatFlags.Bottom | TextFormatFlags.PathEllipsis);
+                    TextRenderer.DrawText(g, Theme.MiddleEllipsis(g, it.Display, Theme.Body, b.Right - tx - S(8)), Theme.Body, new Rectangle(tx, b.Y, b.Right - tx, mid - b.Y + S(1)),
+                        it.Marked ? Theme.Text : Theme.TextMuted, common | TextFormatFlags.Bottom);
                     string sub = it.Warning != null ? "⚠  " + it.Warning : it.Reason;
                     TextRenderer.DrawText(g, sub, Theme.Small, new Rectangle(tx, mid + S(3), b.Right - tx - S(8), b.Bottom - mid - S(3)),
                         it.Warning != null ? Theme.Danger : Theme.TextMuted, common | TextFormatFlags.Top | TextFormatFlags.EndEllipsis);
@@ -614,7 +630,8 @@ namespace DesinstaladorCompleto
             List<LeftoverItem> marked = MarkedItems();
             int n = marked.Count;
             long bytes = marked.Where(i => i.SizeBytes > 0).Sum(i => i.SizeBytes);
-            lblSummary.Text = "";
+            lblListTitle.Text = lv.Items.Count > 0 ? "Resquícios encontrados" : "Resquícios";
+            tglRecycle.Visible = lv.Items.Count > 0;
             if (lv.Items.Count > 0 && !overlay.Visible)
                 lblListSub.Text = n + " de " + lv.Items.Count + " selecionado(s)" + (bytes > 0 ? " (" + FsUtil.FormatSize(bytes) + ")" : "") +
                                   "  •  Desmarque o que NÃO deseja excluir. Itens de confiança baixa vêm desmarcados.";
@@ -701,6 +718,8 @@ namespace DesinstaladorCompleto
                 if (g.Items.Count == 0) lv.Groups.Remove(g);
                 else g.Header = g.Name + "  (" + g.Items.Count + ")";
             lv.EndUpdate();
+            lv.CheckScroll();
+            lv.RefreshHot();
             SetListButtons(lv.Items.Count > 0);
             Log("Limpeza concluída: " + rep.Deleted + " excluído(s), " + rep.Errors.Count + " falha(s). Backup: " + rep.BackupDir);
 
@@ -709,9 +728,12 @@ namespace DesinstaladorCompleto
                 stepper.Current = 3;
                 Finish("Limpeza concluída.");
                 if (lv.Items.Count == 0)
+                {
+                    lblListSub.Text = "Nenhum item restante.";
                     ShowOverlay(Glyphs.Check, Theme.SuccessLight, Theme.Success, "Limpeza concluída!",
                         rep.Deleted + " item(ns) excluído(s)." + (rep.Kept > 0 ? " " + rep.Kept + " pasta(s)/chave(s) do editor mantida(s) porque não estavam vazias." : "") +
                         "\nO backup do registro foi salvo e pode ser restaurado com dois cliques nos arquivos .reg.", true);
+                }
                 else
                 {
                     MessageBox.Show(this, rep.Deleted + " item(ns) excluído(s).\n\nBackup do registro salvo em:\n" + rep.BackupDir, "Resultado",

@@ -124,6 +124,7 @@ namespace DesinstaladorCompleto
             }
             Step("regras de firewall", ScanFirewall);
             Step("rastros de uso no registro", ScanValueTraces);
+            Step("notificações, bandeja e permissões", ScanKeyTraces);
             Step("aplicativos registrados", ScanRegisteredApplications);
             return FinalizeList();
         }
@@ -157,6 +158,12 @@ namespace DesinstaladorCompleto
                 if (otherNames.Contains(n)) return null; // é exatamente o nome de outro programa instalado
                 m.Conf = Confidence.Baixa;
                 m.Reason = "Nome parecido com o do programa";
+            }
+            else if (!strictOnly && n == s.ShortName)
+            {
+                if (otherNames.Any(o => o.StartsWith(n))) return null; // outro programa instalado também começa assim
+                m.Conf = Confidence.Baixa;
+                m.Reason = "Nome igual à primeira palavra do nome do programa";
             }
             else return null;
 
@@ -250,6 +257,11 @@ namespace DesinstaladorCompleto
                     log("  Ignorado: " + p + " contém a instalação de outro programa (" + od + ")");
                     return false;
                 }
+            }
+            if (!onlyIfEmpty && s.OtherMsiDirs.Any(d => PathUtil.IsSameOrUnder(d, p)))
+            {
+                conf = Confidence.Baixa;
+                warning = Join(warning, "Contém arquivos instalados por outro programa");
             }
             if (!onlyIfEmpty)
             {
@@ -384,6 +396,10 @@ namespace DesinstaladorCompleto
                 NameMatch m = MatchName(name.Substring(1), true);
                 if (m != null) AddFolder(dir, Categories.Pastas, m.Conf, m.Reason + " (configurações no perfil do usuário)", m.Warning);
             }
+
+            // Programas que seguem o padrão do Linux guardam as configurações em %USERPROFILE%\.config\<nome> e afins
+            foreach (string sub in new[] { ".config", @".local\share", @".local\state", ".cache" })
+                ScanRootChildren(Folders.Sub(profile, sub), Categories.Pastas);
         }
 
         private void ScanRootChildren(string root, string category)
@@ -524,14 +540,21 @@ namespace DesinstaladorCompleto
             foreach (string sub in FsUtil.Dirs(dir))
             {
                 NameMatch m = MatchName(PathUtil.FileName(sub), false);
-                if (m != null)
+                bool guess = m != null && m.Conf == Confidence.Baixa;
+                if (m != null && !guess)
                 {
                     if (AddFolder(sub, Categories.Atalhos, m.Conf, "Pasta do programa no Menu Iniciar", m.Warning)) proposed++;
                     continue;
                 }
                 if (depth < 3)
                 {
+                    // Nome só parecido: o conteúdo diz mais do que o nome da pasta
                     int inner = ScanStartMenuDir(sub, depth + 1);
+                    if (guess && inner == 0)
+                    {
+                        if (AddFolder(sub, Categories.Atalhos, m.Conf, m.Reason + " (no Menu Iniciar)", m.Warning)) proposed++;
+                        continue;
+                    }
                     int total = FsUtil.Dirs(sub).Length + FsUtil.Files(sub).Count(f => !PathUtil.FileName(f).Equals("desktop.ini", StringComparison.OrdinalIgnoreCase));
                     if (inner > 0 && inner >= total &&
                         AddFolder(sub, Categories.Atalhos, Confidence.Media, "Pasta do Menu Iniciar que ficará vazia", null, true))
@@ -586,16 +609,17 @@ namespace DesinstaladorCompleto
                 {
                     if (++count > 20000) break;
                     bool isDir = Directory.Exists(entry);
-                    string n = NameUtil.NormalizeName(isDir ? PathUtil.FileName(entry) : PathUtil.FileNameNoExt(entry));
-                    if (n.Length < 5 || otherNames.Contains(n)) continue;
+                    string raw = isDir ? PathUtil.FileName(entry) : PathUtil.FileNameNoExt(entry);
+                    string n = NameUtil.NormalizeName(raw);
+                    if (n.Length < 3 || otherNames.Contains(n)) continue;
                     Confidence? c = null;
                     string reason = null;
-                    if (s.StrongNames.Any(sn => sn.Length >= 5 && n.StartsWith(sn)))
+                    if (s.StrongNames.Any(sn => TempNameMatches(raw, n, sn)))
                     {
                         c = Confidence.Media;
                         reason = "Temporário com o nome do programa";
                     }
-                    else if (s.ExeNames.Any(en => en.Length >= 5 && n.StartsWith(en)))
+                    else if (s.ExeNames.Any(en => TempNameMatches(raw, n, en)))
                     {
                         c = Confidence.Baixa;
                         reason = "Temporário com o nome do executável do programa";
@@ -605,6 +629,14 @@ namespace DesinstaladorCompleto
                     else AddFile(entry, Categories.Temporarios, c.Value, reason);
                 }
             }
+        }
+
+        /// <summary>Nomes curtos ("yasb") só valem como palavra inteira: "yasb_icones" casa, "yasbela" não.</summary>
+        private static bool TempNameMatches(string raw, string normalized, string name)
+        {
+            if (!normalized.StartsWith(name)) return false;
+            if (name.Length >= 5 || normalized.Length == name.Length) return true;
+            return raw.Length > name.Length && raw.StartsWith(name, StringComparison.OrdinalIgnoreCase) && !char.IsLetterOrDigit(raw[name.Length]);
         }
 
         private void ScanPrefetchAndReports()
@@ -620,7 +652,7 @@ namespace DesinstaladorCompleto
                 Folders.Sub(Folders.ProgramData, @"Microsoft\Windows\WER\ReportArchive"), Folders.Sub(Folders.ProgramData, @"Microsoft\Windows\WER\ReportQueue"),
                 Folders.Sub(Folders.Local, @"Microsoft\Windows\WER\ReportArchive"), Folders.Sub(Folders.Local, @"Microsoft\Windows\WER\ReportQueue")
             };
-            var werRx = new Regex(@"^(AppCrash|AppHang|Critical|NonCritical|BEX|BEX64)_(?<exe>[^_]+)_", RegexOptions.IgnoreCase);
+            var werRx = new Regex(@"^(AppCrash|AppHang|Critical|NonCritical|BEX|BEX64)_(?<exe>.+?)_[0-9a-f]{16,}_", RegexOptions.IgnoreCase);
             foreach (string root in werRoots)
             {
                 foreach (string d in FsUtil.Dirs(root))
@@ -764,7 +796,7 @@ namespace DesinstaladorCompleto
                             continue;
                         }
                         string exeNorm;
-                        if (ExeMissing(data, out exeNorm) && (s.ExeNames.Contains(exeNorm) || MatchName(vn, true) != null))
+                        if (ExeMissing(data, out exeNorm) && (s.ExeNames.Contains(exeNorm) || MatchName(vn, false) != null))
                         {
                             if (AddRegValue(rk.Key, rk.Value, vn, Categories.Inicializacao, Confidence.Media, "Inicialização automática órfã (o executável não existe mais)"))
                                 runValueNames.Add(vn);
@@ -772,6 +804,13 @@ namespace DesinstaladorCompleto
                     }
                 }
             }
+
+            // Aviso "novo aplicativo de inicialização" que o Windows já mostrou
+            const string notified = cv + @"\RunNotification";
+            using (RegistryKey k = RegUtil.Open(RegistryHive.CurrentUser, notified))
+                foreach (string vn in RegUtil.ValueNames(k))
+                    if (runValueNames.Any(r => string.Equals(vn, "StartupTNoti" + r, StringComparison.OrdinalIgnoreCase)))
+                        AddRegValue(RegistryHive.CurrentUser, notified, vn, Categories.Inicializacao, Confidence.Alta, "Aviso de inicialização automática já exibido pelo Windows");
 
             // Estado (habilitado/desabilitado) mostrado no Gerenciador de Tarefas
             foreach (RegistryHive hive in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine })
@@ -1198,6 +1237,7 @@ namespace DesinstaladorCompleto
                 new KeyValuePair<RegistryHive, string>(RegistryHive.CurrentUser, @"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers"),
                 new KeyValuePair<RegistryHive, string>(RegistryHive.LocalMachine, @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers"),
                 new KeyValuePair<RegistryHive, string>(RegistryHive.CurrentUser, cv + @"\Explorer\FeatureUsage\AppSwitched"),
+                new KeyValuePair<RegistryHive, string>(RegistryHive.CurrentUser, @"Software\Microsoft\DirectX\UserGpuPreferences"),
                 new KeyValuePair<RegistryHive, string>(RegistryHive.CurrentUser, cv + @"\Explorer\FeatureUsage\ShowJumpView"),
                 new KeyValuePair<RegistryHive, string>(RegistryHive.CurrentUser, cv + @"\Explorer\FeatureUsage\AppBadgeUpdated"),
                 new KeyValuePair<RegistryHive, string>(RegistryHive.CurrentUser, cv + @"\Explorer\FeatureUsage\AppLaunch"),
@@ -1206,25 +1246,146 @@ namespace DesinstaladorCompleto
                 new KeyValuePair<RegistryHive, string>(RegistryHive.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDLLs"),
                 new KeyValuePair<RegistryHive, string>(RegistryHive.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\SharedDLLs")
             };
-            if (!CanRefer) return;
+            // Histórico de programas abertos (UserAssist): os nomes ficam embaralhados em ROT13
+            const string userAssist = cv + @"\Explorer\UserAssist";
+            using (RegistryKey ua = RegUtil.Open(RegistryHive.CurrentUser, userAssist))
+                foreach (string id in RegUtil.SubKeyNames(ua))
+                    keys.Add(new KeyValuePair<RegistryHive, string>(RegistryHive.CurrentUser, userAssist + "\\" + id + @"\Count"));
+
             foreach (var kv in keys)
             {
+                bool rot13 = kv.Value.StartsWith(userAssist, StringComparison.OrdinalIgnoreCase);
                 using (RegistryKey k = RegUtil.Open(kv.Key, kv.Value))
                 {
                     if (k == null) continue;
                     foreach (string vn in RegUtil.ValueNames(k))
                     {
                         if (vn.Length == 0) continue;
-                        bool hit = Refers(vn);
-                        if (!hit)
+                        string name = PathUtil.ExpandKnownFolder(rot13 ? PathUtil.Rot13(vn) : vn);
+                        string display = rot13 ? RegUtil.Display(kv.Key, kv.Value, name) : null;
+                        bool hit = Refers(name) || IsProposedPath(name);
+                        if (!hit && !rot13)
                         {
                             string data = RegUtil.GetString(k, vn);
                             hit = data != null && data.Length < 4096 && Refers(data);
                         }
-                        if (hit) AddRegValue(kv.Key, kv.Value, vn, Categories.Rastros, RefConf, "Rastro deixado pelo Windows (uso, compatibilidade ou instalador)", null, RefWarning);
+                        if (hit) AddRegValue(kv.Key, kv.Value, vn, Categories.Rastros, RefConf, "Rastro deixado pelo Windows (uso, compatibilidade ou instalador)", display, RefWarning);
+                        else if (IsOrphanTrace(name))
+                            AddRegValue(kv.Key, kv.Value, vn, Categories.Rastros, Confidence.Media, "Rastro de uso órfão (o arquivo não existe mais)", display);
                     }
                 }
             }
+        }
+
+        private static readonly Regex TracePathRx = new Regex(@"^[A-Za-z]:\\.+?\.(exe|lnk)(?=$|[\s"".,;|])", RegexOptions.IgnoreCase);
+
+        /// <summary>O texto aponta para um executável ou atalho que não existe mais e tem o nome do programa?</summary>
+        private bool IsOrphanTrace(string text)
+        {
+            Match m = TracePathRx.Match(text ?? "");
+            if (!m.Success || File.Exists(m.Value)) return false;
+            string name = PathUtil.FileNameNoExt(m.Value);
+            if (m.Value.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) return MatchName(name, true) != null;
+            return s.ExeNames.Contains(NameUtil.NormalizeName(name));
+        }
+
+        /// <summary>Chaves que o Windows cria para cada programa que mostra notificações, ícone na bandeja, pede permissões etc.</summary>
+        private void ScanKeyTraces()
+        {
+            const string cv = @"Software\Microsoft\Windows\CurrentVersion";
+
+            // Ícones da bandeja (Configurações > Barra de tarefas > Outros ícones da bandeja)
+            var trayIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            const string tray = @"Control Panel\NotifyIconSettings";
+            using (RegistryKey root = RegUtil.Open(RegistryHive.CurrentUser, tray))
+            {
+                foreach (string id in RegUtil.SubKeyNames(root))
+                {
+                    string exe;
+                    using (RegistryKey k = RegUtil.OpenSub(root, id)) exe = PathUtil.ExpandKnownFolder(RegUtil.GetString(k, "ExecutablePath"));
+                    bool refers = Refers(exe);
+                    if (!refers && !IsOrphanTrace(exe)) continue;
+                    if (AddRegKey(RegistryHive.CurrentUser, tray + "\\" + id, Categories.Rastros, refers ? RefConf : Confidence.Media, "Ícone da bandeja lembrado pelo Windows: " + exe, refers ? RefWarning : null))
+                        trayIds.Add("NotifyIconGeneratedAumid_" + id);
+                }
+            }
+
+            // Notificações (Configurações > Sistema > Notificações)
+            foreach (string basePath in new[] { cv + @"\Notifications\Settings", cv + @"\PushNotifications\Backup" })
+            {
+                using (RegistryKey root = RegUtil.Open(RegistryHive.CurrentUser, basePath))
+                {
+                    foreach (string name in RegUtil.SubKeyNames(root))
+                    {
+                        bool refers = Refers(PathUtil.ExpandKnownFolder(name));
+                        if (refers) AddRegKey(RegistryHive.CurrentUser, basePath + "\\" + name, Categories.Rastros, RefConf, "Configuração de notificações do programa", RefWarning);
+                        else if (trayIds.Contains(name) || IsProgramAppId(name))
+                            AddRegKey(RegistryHive.CurrentUser, basePath + "\\" + name, Categories.Rastros, Confidence.Media, "Configuração de notificações do programa");
+                    }
+                }
+            }
+
+            // Blocos do Menu Iniciar: W~{pasta conhecida}\Programa\programa.exe
+            const string tiles = cv + @"\Start\TileProperties";
+            using (RegistryKey root = RegUtil.Open(RegistryHive.CurrentUser, tiles))
+                foreach (string name in RegUtil.SubKeyNames(root))
+                    if (name.StartsWith("W~")) ScanTileKeys(tiles + "\\" + name, name, 0);
+
+            // Permissões de privacidade (câmera, microfone, localização...): C:#Program Files#Programa#programa.exe
+            foreach (RegistryHive hive in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine })
+            {
+                const string consent = cv + @"\CapabilityAccessManager\ConsentStore";
+                using (RegistryKey root = RegUtil.Open(hive, consent))
+                {
+                    foreach (string capability in RegUtil.SubKeyNames(root))
+                    {
+                        string path = consent + "\\" + capability + @"\NonPackaged";
+                        using (RegistryKey np = RegUtil.Open(hive, path))
+                            foreach (string name in RegUtil.SubKeyNames(np))
+                            {
+                                string exe = name.Replace('#', '\\');
+                                bool refers = Refers(exe);
+                                if (refers || IsOrphanTrace(exe))
+                                    AddRegKey(hive, path + "\\" + name, Categories.Rastros, refers ? RefConf : Confidence.Media, "Permissão de privacidade do programa (" + capability + ")", refers ? RefWarning : null);
+                            }
+                    }
+                }
+            }
+
+            // Diagnóstico do Windows por nome de executável
+            foreach (string exe in s.ExeFileNames)
+            {
+                string n = NameUtil.NormalizeName(exe);
+                if ((!s.ExeNames.Contains(n) && !s.StrongNames.Contains(n)) || otherNames.Contains(n)) continue;
+                foreach (string suffix in new[] { "_RASAPI32", "_RASMANCS" })
+                    foreach (string basePath in new[] { @"SOFTWARE\Microsoft\Tracing\", @"SOFTWARE\WOW6432Node\Microsoft\Tracing\" })
+                        AddRegKey(RegistryHive.LocalMachine, basePath + exe + suffix, Categories.Rastros, Confidence.Media, "Rastreamento de rede do Windows para " + exe + ".exe");
+                AddRegKey(RegistryHive.LocalMachine, @"SOFTWARE\Microsoft\RADAR\HeapLeakDetection\DiagnosedApplications\" + exe + ".exe", Categories.Rastros, Confidence.Media,
+                    "Diagnóstico de memória do Windows para " + exe + ".exe");
+            }
+        }
+
+        private void ScanTileKeys(string keyPath, string tileId, int depth)
+        {
+            if (depth > 6) return;
+            using (RegistryKey k = RegUtil.Open(RegistryHive.CurrentUser, keyPath))
+            {
+                foreach (string sub in RegUtil.SubKeyNames(k))
+                {
+                    string id = tileId + "\\" + sub;
+                    if (RefersPath(PathUtil.Normalize(PathUtil.ExpandKnownFolder(id))))
+                        AddRegKey(RegistryHive.CurrentUser, keyPath + "\\" + sub, Categories.Rastros, RefConf, "Bloco do programa no Menu Iniciar", RefWarning);
+                    else ScanTileKeys(keyPath + "\\" + sub, id, depth + 1);
+                }
+            }
+        }
+
+        /// <summary>Identificador de notificações ("YASB.YetAnotherStatusBar", "com.squirrel.Discord.Discord") com o nome do programa em uma das partes.</summary>
+        private bool IsProgramAppId(string appId)
+        {
+            if (appId.IndexOf('!') >= 0) return false;   // aplicativo da Store: só vale pelo nome do pacote
+            return appId.Split('.', ' ', '|', '\\', '/').Select(NameUtil.NormalizeName)
+                .Any(n => n.Length >= 4 && s.StrongNames.Contains(n) && !otherNames.Contains(n));
         }
 
         // ================================================================== finalização

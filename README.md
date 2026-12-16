@@ -81,17 +81,21 @@ Itens com aviso aparecem em vermelho. Passe o mouse para ver o motivo, ou dê do
 
 | Categoria | Detalhes |
 |-----------|----------|
-| Arquivos e pastas | Pasta de instalação, pastas com o nome do programa/editor em Arquivos de Programas, AppData, ProgramData e VirtualStore; pastas ocultas no perfil (`.programa`) |
+| Arquivos e pastas | Pasta de instalação, pastas com o nome do programa/editor em Arquivos de Programas, AppData, ProgramData e VirtualStore; pastas ocultas no perfil (`.programa`, `.config\programa`, `.cache\programa`...) |
 | Atalhos | Menu Iniciar (usuário e todos), Área de Trabalho, barra de tarefas, Inicialização rápida, atalhos quebrados |
 | Temporários | `%TEMP%`, `C:\Windows\Temp`, Prefetch, relatórios de erro (WER) e crash dumps |
 | Registro | Entrada de desinstalação, `HKCU/HKLM\SOFTWARE\[Editor\]Programa` (32 e 64 bits), App Paths |
 | Associações | ProgIDs, protocolos de URL, "Abrir com", componentes COM (CLSID), menu de contexto, extensões do Shell, aplicativos padrão |
-| Inicialização | Chaves Run/RunOnce e o estado no Gerenciador de Tarefas |
+| Inicialização | Chaves Run/RunOnce, o estado no Gerenciador de Tarefas e o aviso de novo aplicativo de inicialização |
 | Serviços | Serviços cujo executável está na pasta do programa (parados e removidos com `sc delete`) |
 | Tarefas agendadas | Tarefas que executam o programa (exceto as do Windows) |
 | Firewall | Regras do Firewall do Windows para os executáveis do programa |
 | Ambiente | Entradas no PATH e variáveis que apontam para o programa |
-| Rastros | MuiCache, Assistente de Compatibilidade, FeatureUsage, Installer\Folders, SharedDLLs |
+| Rastros | MuiCache, Assistente de Compatibilidade, FeatureUsage, UserAssist, Installer\Folders, SharedDLLs, notificações, ícones da bandeja, blocos do Iniciar, permissões de privacidade, preferência de GPU e diagnósticos do Windows |
+
+Muitos programas MSI não informam a pasta onde foram instalados. Nesse caso ela é descoberta pelos componentes que o
+Windows Installer registrou, **antes** da desinstalação. Se nem assim der para saber, o resultado avisa que a busca foi
+feita só pelo nome.
 
 ## Compilar
 

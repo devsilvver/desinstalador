@@ -395,6 +395,27 @@ namespace DesinstaladorCompleto
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
         }
 
+        /// <summary>
+        /// Encurta um texto no meio até caber na largura. O PathEllipsis do Windows não serve para as chaves do registro:
+        /// quando o texto termina em "\\" ele corta o fim sem avisar.
+        /// </summary>
+        public static string MiddleEllipsis(Graphics g, string text, Font font, int width)
+        {
+            const TextFormatFlags f = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+            if (string.IsNullOrEmpty(text) || TextRenderer.MeasureText(g, text, font, Size.Empty, f).Width <= width) return text;
+            int lo = 0, hi = text.Length - 1;
+            string best = "…";
+            while (lo <= hi)
+            {
+                int keep = (lo + hi) / 2;
+                int tail = keep * 3 / 5;
+                string s = text.Substring(0, keep - tail) + "…" + text.Substring(text.Length - tail);
+                if (TextRenderer.MeasureText(g, s, font, Size.Empty, f).Width <= width) { best = s; lo = keep + 1; }
+                else hi = keep - 1;
+            }
+            return best;
+        }
+
         /// <summary>Etiqueta arredondada ("pílula") com texto.</summary>
         public static void DrawPill(Graphics g, Rectangle area, string text, Color bg, Color fg)
         {

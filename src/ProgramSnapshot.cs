@@ -21,6 +21,8 @@ namespace DesinstaladorCompleto
         public readonly List<string> ExeFileNames = new List<string>();          // nomes reais (sem .exe), não genéricos
         public readonly HashSet<string> ExeNames = new HashSet<string>();        // nomes normalizados dos executáveis principais
         public readonly List<string> StrongNames = new List<string>();           // nomes normalizados do programa
+        public string ShortName;                                                 // primeira palavra de um nome composto ("YASB Reborn" → "yasb")
+        public readonly List<string> OtherMsiDirs = new List<string>();          // pastas com arquivos de outros programas MSI
         public string PublisherNorm = "", PublisherFirst = "";
         public string MsiGuid;
         public string PackageFamilyName;
@@ -41,7 +43,8 @@ namespace DesinstaladorCompleto
             return string.IsNullOrEmpty(nameNoExt) || nameNoExt.Length < 3 || GenericExe.IsMatch(nameNoExt);
         }
 
-        public static ProgramSnapshot Capture(InstalledProgram p, Action<string> log)
+        /// <param name="msi">Só para testes: substitui os dados lidos do Windows Installer.</param>
+        public static ProgramSnapshot Capture(InstalledProgram p, Action<string> log, MsiFiles msi = null)
         {
             var s = new ProgramSnapshot { Program = p, PackageFamilyName = p.PackageFamilyName };
             NameUtil.NormalizePublisher(p.Publisher, out s.PublisherNorm, out s.PublisherFirst);
@@ -49,6 +52,7 @@ namespace DesinstaladorCompleto
 
             // Nomes do programa e executável principal (do ícone)
             s.AddStrong(p.DisplayName);
+            s.DetermineShortName(p.DisplayName);
             int idx;
             string icon = PathUtil.IconPath(p.DisplayIcon, out idx);
             if (icon != null && icon.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !PathUtil.IsSameOrUnder(icon, Folders.WinDir))
@@ -63,7 +67,7 @@ namespace DesinstaladorCompleto
             {
                 string key = Regex.Replace(p.KeyName ?? "", "_is1$", "", RegexOptions.IgnoreCase);
                 if (!NameUtil.IsGuidLike(key) && !key.StartsWith("{")) s.AddStrong(key);
-                s.DetermineInstallDir(log);
+                s.DetermineInstallDir(log, msi);
                 if (s.InstallDir != null) s.AddStrong(PathUtil.FileName(s.InstallDir));
                 s.DetermineExtraDirs();
             }
@@ -92,6 +96,20 @@ namespace DesinstaladorCompleto
         private void AddStrongNorm(string n)
         {
             if (n.Length >= 3 && n.Count(char.IsLetter) >= 2 && !SafetyGuard.IsGeneric(n) && !StrongNames.Contains(n)) StrongNames.Add(n);
+        }
+
+        /// <summary>
+        /// "YASB Reborn" guarda os dados em "YASB". A primeira palavra sozinha é um palpite: serve só para mostrar itens
+        /// desmarcados (ou entradas comprovadamente órfãs), nunca para marcar uma pasta para exclusão.
+        /// </summary>
+        private void DetermineShortName(string displayName)
+        {
+            string[] words = Regex.Split((displayName ?? "").Trim(), @"\s+");
+            if (words.Length < 2) return;
+            string n = NameUtil.NormalizeName(words[0]);
+            if (n.Length < 4 || n.Count(char.IsLetter) < 3 || SafetyGuard.IsGeneric(n)) return;
+            if (n == PublisherNorm || n == PublisherFirst || StrongNames.Contains(n)) return;
+            ShortName = n;
         }
 
         private void AddMainExe(string name)
@@ -221,7 +239,35 @@ namespace DesinstaladorCompleto
             return false;
         }
 
-        private void DetermineInstallDir(Action<string> log)
+        /// <summary>Pasta e executáveis pelos componentes que o Windows Installer registrou (programas MSI sem InstallLocation).</summary>
+        private bool FindInstallDirInMsi(MsiFiles msi)
+        {
+            if (msi == null)
+            {
+                if (MsiGuid == null) return false;
+                msi = MsiInfo.Read(MsiGuid);
+            }
+            if (msi.Own.Count == 0) return false;
+            foreach (string d in msi.Others.Select(PathUtil.Parent).Where(d => d != null).Distinct(StringComparer.OrdinalIgnoreCase)) OtherMsiDirs.Add(d);
+
+            string why;
+            string dir = MsiInfo.ChooseInstallDir(msi, InstallRoots(), NameMatchesProgram,
+                n => { string x = NameUtil.NormalizeName(n); return x.Length >= 3 && (x == PublisherNorm || x == PublisherFirst); },
+                d => IsAcceptableInstallDir(d, out why));
+            foreach (string f in msi.Own.Where(f => f.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !PathUtil.IsSameOrUnder(f, Folders.WinDir)))
+            {
+                string name = PathUtil.FileNameNoExt(f);
+                if (dir != null && string.Equals(PathUtil.Parent(f), dir, StringComparison.OrdinalIgnoreCase)) AddMainExe(name);
+                else AddExeFile(name);
+            }
+            if (dir == null) return false;
+            InstallDir = dir;
+            InstallDirInferred = true;
+            InstallDirConfidence = Confidence.Alta;
+            return true;
+        }
+
+        private void DetermineInstallDir(Action<string> log, MsiFiles msi)
         {
             var p = Program;
             string why;
@@ -232,7 +278,10 @@ namespace DesinstaladorCompleto
                 log("Pasta de instalação registrada ignorada por segurança: " + loc + " (" + why + ")");
             }
 
-            // Sem InstallLocation: procura nas chaves de registro do próprio programa
+            // Sem InstallLocation: pergunta ao Windows Installer
+            if (FindInstallDirInMsi(msi)) return;
+
+            // Depois, procura nas chaves de registro do próprio programa
             string fromReg = FindInstallDirInRegistry();
             if (fromReg != null)
             {

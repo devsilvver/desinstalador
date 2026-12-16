@@ -15,7 +15,8 @@ namespace DesinstaladorCompleto
     {
         private bool hover, pressed, isChecked;
         private ButtonKind kind = ButtonKind.Secondary;
-        private string glyph;
+        private string glyph, shortText;
+        private bool compact;
         private int preferredHeight = Theme.S(36);
 
         public ModernButton()
@@ -38,6 +39,13 @@ namespace DesinstaladorCompleto
 
         public bool Checked { get { return isChecked; } set { isChecked = value; Invalidate(); } }
 
+        /// <summary>Texto usado quando falta espaço (ver Compact).</summary>
+        public string ShortText { get { return shortText; } set { shortText = value; Invalidate(); } }
+
+        public bool Compact { get { return compact; } set { if (compact != value) { compact = value; Invalidate(); } } }
+
+        private string Caption { get { return compact && shortText != null ? shortText : Text; } }
+
         public int PreferredHeight { get { return preferredHeight; } set { preferredHeight = value; Height = value; } }
 
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
@@ -49,8 +57,8 @@ namespace DesinstaladorCompleto
 
         public override Size GetPreferredSize(Size proposedSize)
         {
-            Size t = TextRenderer.MeasureText(Text ?? "", Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
-            bool hasText = !string.IsNullOrEmpty(Text);
+            Size t = TextRenderer.MeasureText(Caption ?? "", Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+            bool hasText = !string.IsNullOrEmpty(Caption);
             bool hasGlyph = !string.IsNullOrEmpty(glyph);
             int w = (hasText ? t.Width : 0) + (hasGlyph ? Theme.S(16) : 0) + (hasText && hasGlyph ? Theme.S(8) : 0);
             w += hasText ? Theme.S(32) : Theme.S(20);
@@ -62,10 +70,10 @@ namespace DesinstaladorCompleto
             border = Color.Empty;
             if (!Enabled)
             {
-                bg = kind == ButtonKind.Ghost || kind == ButtonKind.OnAccent ? Color.Transparent : Theme.Neutral;
+                bg = kind == ButtonKind.Ghost ? Color.Transparent : kind == ButtonKind.OnAccent ? Color.FromArgb(20, 255, 255, 255) : Theme.Neutral;
                 fg = kind == ButtonKind.OnAccent ? Color.FromArgb(150, 255, 255, 255) : Theme.TextSubtle;
                 glyphColor = fg;
-                if (kind != ButtonKind.Ghost && kind != ButtonKind.OnAccent) border = Theme.Border;
+                if (kind != ButtonKind.Ghost) border = kind == ButtonKind.OnAccent ? Color.FromArgb(50, 255, 255, 255) : Theme.Border;
                 return;
             }
             switch (kind)
@@ -135,9 +143,9 @@ namespace DesinstaladorCompleto
             if (bg.A > 0) Theme.FillRound(g, new Rectangle(0, 0, Width, Height), radius, bg);
             if (!border.IsEmpty) Theme.DrawRound(g, new Rectangle(0, 0, Width, Height), radius, border);
 
-            bool hasText = !string.IsNullOrEmpty(Text);
+            bool hasText = !string.IsNullOrEmpty(Caption);
             bool hasGlyph = !string.IsNullOrEmpty(glyph);
-            Size t = hasText ? TextRenderer.MeasureText(g, Text, Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine) : Size.Empty;
+            Size t = hasText ? TextRenderer.MeasureText(g, Caption, Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine) : Size.Empty;
             int gw = hasGlyph ? Theme.S(16) : 0;
             int gap = hasText && hasGlyph ? Theme.S(8) : 0;
             int total = gw + gap + t.Width;
@@ -147,7 +155,7 @@ namespace DesinstaladorCompleto
             if (hasText)
             {
                 var tr = new Rectangle(x + gw + gap, 0, Width - (x + gw + gap) - Theme.S(6), Height);
-                TextRenderer.DrawText(g, Text, Font, tr, fg,
+                TextRenderer.DrawText(g, Caption, Font, tr, fg,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
             }
 
@@ -224,6 +232,7 @@ namespace DesinstaladorCompleto
             input.TextChanged += (s, e) =>
             {
                 clear.Visible = input.Text.Length > 0;
+                PerformLayout();
                 if (QueryChanged != null) QueryChanged(this, EventArgs.Empty);
             };
             input.GotFocus += (s, e) => Invalidate();
@@ -252,7 +261,8 @@ namespace DesinstaladorCompleto
             int left = Theme.S(38);
             clear.Location = new Point(Width - clear.Width - Theme.S(5), (Height - clear.Height) / 2);
             input.Location = new Point(left, (Height - input.Height) / 2);
-            input.Width = Math.Max(10, Width - left - clear.Width - Theme.S(10));
+            bool hasText = input.Text.Length > 0;
+            input.Width = Math.Max(10, Width - left - (hasText ? clear.Width : 0) - Theme.S(10));
         }
 
         protected override void OnPaintBackground(PaintEventArgs e) { }
@@ -454,9 +464,19 @@ namespace DesinstaladorCompleto
     }
 
     /// <summary>ListView com linhas desenhadas à mão (altura maior, destaque ao passar o mouse, cabeçalho plano).</summary>
-    internal class ModernListView : ListView
+    internal class ModernListView : ListView, IScrollTarget
     {
         private int hotIndex = -1;
+        private int[] baseWidths;
+        private readonly WheelCounter wheel = new WheelCounter();
+        private ScrollState lastScroll;
+
+        /// <summary>Largura mínima da primeira coluna; para respeitá-la, as colunas de HideOrder somem nessa ordem.</summary>
+        public int MinFirstColumn = Theme.S(200);
+        public int[] HideOrder = new int[0];
+
+        public event EventHandler ScrollChanged;
+
         public int SortColumn = -1;
         public bool SortAscending = true;
 
@@ -486,6 +506,7 @@ namespace DesinstaladorCompleto
             Graphics g = e.Graphics;
             using (var b = new SolidBrush(Theme.SurfaceAlt)) g.FillRectangle(b, e.Bounds);
             using (var p = new Pen(Theme.Border)) g.DrawLine(p, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+            if (e.Bounds.Width <= 0) return;
             var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;
             flags |= e.Header.TextAlign == HorizontalAlignment.Right ? TextFormatFlags.Right : TextFormatFlags.Left;
             var r = new Rectangle(e.Bounds.X + Theme.S(12), e.Bounds.Y, e.Bounds.Width - Theme.S(24), e.Bounds.Height);
@@ -501,13 +522,29 @@ namespace DesinstaladorCompleto
 
         protected override void OnDrawItem(DrawListViewItemEventArgs e)
         {
-            Graphics g = e.Graphics;
             Rectangle r = e.Bounds;
             r.Width = Math.Max(r.Width, ClientSize.Width);
-            Color bg = e.Item.Selected ? Theme.AccentLight : e.ItemIndex == hotIndex ? Theme.RowHover : Theme.Surface;
+            PaintRow(e.Graphics, r, e.Item, e.ItemIndex, true);
+        }
+
+        protected override void OnDrawSubItem(DrawListViewSubItemEventArgs e)
+        {
+            Rectangle cell = CellBounds(e);
+            if (cell.Width <= 0) return;
+            // No tema escuro o Windows pinta a própria seleção (com contorno) por cima da linha; cada célula repõe o fundo
+            PaintRow(e.Graphics, cell, e.Item, e.ItemIndex, e.ColumnIndex == 0);
+            base.OnDrawSubItem(e);
+        }
+
+        private void PaintRow(Graphics g, Rectangle r, ListViewItem item, int index, bool withMark)
+        {
+            SmoothingMode old = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.None;
+            Color bg = item.Selected ? Theme.AccentLight : index == hotIndex ? Theme.RowHover : Theme.Surface;
             using (var b = new SolidBrush(bg)) g.FillRectangle(b, r);
             using (var p = new Pen(Theme.RowDivider)) g.DrawLine(p, r.Left, r.Bottom - 1, r.Right, r.Bottom - 1);
-            if (e.Item.Selected) using (var b = new SolidBrush(Theme.Accent)) g.FillRectangle(b, r.Left, r.Top, Theme.S(3), r.Height);
+            if (withMark && item.Selected) using (var b = new SolidBrush(Theme.Accent)) g.FillRectangle(b, r.Left, r.Top, Theme.S(3), r.Height);
+            g.SmoothingMode = old;
         }
 
         /// <summary>Limites reais de uma célula (no ListView, a coluna 0 recebe a linha inteira).</summary>
@@ -521,7 +558,20 @@ namespace DesinstaladorCompleto
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            ListViewItem it = GetItemAt(e.X, e.Y);
+            UpdateHot(e.Location);
+        }
+
+        /// <summary>Recalcula a linha sob o mouse (também depois de rolar ou de trocar os itens, quando o mouse não se mexe).</summary>
+        public void RefreshHot()
+        {
+            if (!IsHandleCreated) return;
+            Point p = PointToClient(MousePosition);
+            UpdateHot(ClientRectangle.Contains(p) ? p : new Point(-1, -1));
+        }
+
+        private void UpdateHot(Point p)
+        {
+            ListViewItem it = p.X < 0 ? null : GetItemAt(p.X, p.Y);
             int idx = it != null ? it.Index : -1;
             if (idx != hotIndex)
             {
@@ -546,13 +596,70 @@ namespace DesinstaladorCompleto
             Invalidate(r);
         }
 
-        /// <summary>Faz a primeira coluna ocupar o espaço livre.</summary>
+        /// <summary>Faz a primeira coluna ocupar o espaço livre; se faltar espaço, esconde as colunas menos importantes.</summary>
         public void FillFirstColumn()
         {
-            if (Columns.Count == 0) return;
+            if (Columns.Count == 0 || ClientSize.Width <= 0) return;
+            if (baseWidths == null || baseWidths.Length != Columns.Count)
+            {
+                baseWidths = new int[Columns.Count];
+                for (int i = 0; i < Columns.Count; i++) baseWidths[i] = Columns[i].Width;
+            }
+            var widths = (int[])baseWidths.Clone();
             int others = 0;
-            for (int i = 1; i < Columns.Count; i++) others += Columns[i].Width;
-            Columns[0].Width = Math.Max(Theme.S(200), ClientSize.Width - others);
+            for (int i = 1; i < widths.Length; i++) others += widths[i];
+            foreach (int col in HideOrder)
+            {
+                if (ClientSize.Width - others >= MinFirstColumn) break;
+                others -= widths[col];
+                widths[col] = 0;
+            }
+            widths[0] = Math.Max(Theme.S(80), ClientSize.Width - others);
+            for (int i = widths.Length - 1; i >= 0; i--)
+                if (Columns[i].Width != widths[i]) Columns[i].Width = widths[i];
+        }
+
+        // ---- rolagem (a barra do Windows fica escondida; quem aparece é a SlimScrollBar)
+
+        private const int SB_VERT = 1, LVM_SCROLL = 0x1014, LVM_GETHEADER = 0x101F, GWL_STYLE = -16;
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            // As larguras são calculadas: arrastar as divisórias só desmontaria a tabela
+            IntPtr header = NativeMethods.SendMessage(Handle, LVM_GETHEADER, IntPtr.Zero, IntPtr.Zero);
+            if (header != IntPtr.Zero) NativeMethods.SetWindowLong(header, GWL_STYLE, NativeMethods.GetWindowLong(header, GWL_STYLE) | 0x0800 /* HDS_NOSIZING */);
+        }
+
+        public ScrollState GetScroll()
+        {
+            var si = new NativeMethods.SCROLLINFO { fMask = 0x17 };
+            si.cbSize = Marshal.SizeOf(typeof(NativeMethods.SCROLLINFO));
+            if (!IsHandleCreated || Items.Count == 0 || !NativeMethods.GetScrollInfo(Handle, SB_VERT, ref si)) return new ScrollState();
+            return new ScrollState { Total = si.nMax - si.nMin + 1, Page = si.nPage, Pos = si.nPos - si.nMin };
+        }
+
+        public void ScrollTo(int pos)
+        {
+            int delta = pos - GetScroll().Pos;
+            if (delta == 0 || Items.Count == 0) return;
+            // Com grupos a posição é em pixels; sem grupos, em linhas
+            int row = Items[0].Bounds.Height;
+            if (!(ShowGroups && Groups.Count > 0)) delta *= row;
+            else if (delta > 0 && pos >= GetScroll().Total - GetScroll().Page) delta += row;   // o Windows arredonda: garante chegar ao fim
+            NativeMethods.SendMessage(Handle, LVM_SCROLL, IntPtr.Zero, new IntPtr(delta));
+            CheckScroll();
+        }
+
+        /// <summary>Avisa a barra de rolagem se a posição ou o tamanho da lista mudou.</summary>
+        public void CheckScroll()
+        {
+            ScrollState s = GetScroll();
+            if (s.Total == lastScroll.Total && s.Page == lastScroll.Page && s.Pos == lastScroll.Pos) return;
+            bool moved = s.Pos != lastScroll.Pos;
+            lastScroll = s;
+            if (moved) RefreshHot();
+            if (ScrollChanged != null) ScrollChanged(this, EventArgs.Empty);
         }
 
         // ---- cabeçalhos de grupo desenhados com as cores do tema (o Windows usaria azul-escuro, ilegível no tema escuro)
@@ -579,7 +686,25 @@ namespace DesinstaladorCompleto
 
         protected override void WndProc(ref Message m)
         {
-            const int WM_PAINT = 0x000F, OCM_NOTIFY = 0x204E, NM_CUSTOMDRAW = -12, CDDS_PREPAINT = 1, LVCDI_GROUP = 1, CDRF_SKIPDEFAULT = 4;
+            const int WM_PAINT = 0x000F, WM_NCCALCSIZE = 0x0083, WS_SCROLLS = 0x00300000;
+            if (m.Msg == WM_NCCALCSIZE)
+            {
+                int style = NativeMethods.GetWindowLong(Handle, GWL_STYLE);
+                if ((style & WS_SCROLLS) != 0) NativeMethods.SetWindowLong(Handle, GWL_STYLE, style & ~WS_SCROLLS);
+            }
+            if (m.Msg == 0x020A)   // WM_MOUSEWHEEL: sem a barra do Windows a lista ignora a roda do mouse
+            {
+                ScrollState s = GetScroll();
+                int lines = wheel.Lines((short)((m.WParam.ToInt64() >> 16) & 0xFFFF));
+                if (s.Needed && lines != 0)
+                {
+                    int step = ShowGroups && Groups.Count > 0 ? Items[0].Bounds.Height : 1;
+                    ScrollTo(Math.Max(0, Math.Min(s.Total - s.Page, s.Pos + lines * step)));
+                }
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            const int OCM_NOTIFY = 0x204E, NM_CUSTOMDRAW = -12, CDDS_PREPAINT = 1, LVCDI_GROUP = 1, CDRF_SKIPDEFAULT = 4;
             if (m.Msg == OCM_NOTIFY && groupIdProp != null)
             {
                 var hdr = (NMHDR)Marshal.PtrToStructure(m.LParam, typeof(NMHDR));
@@ -595,7 +720,11 @@ namespace DesinstaladorCompleto
                 }
             }
             base.WndProc(ref m);
-            if (m.Msg == WM_PAINT && Theme.IsDark) CoverEmptyArea();
+            if (m.Msg == WM_PAINT)
+            {
+                if (Theme.IsDark) CoverEmptyArea();
+                CheckScroll();
+            }
         }
 
         [DllImport("user32.dll")]
@@ -658,5 +787,31 @@ namespace DesinstaladorCompleto
                 if (lx < r.Right - Theme.S(12))
                     using (var p = new Pen(Theme.Border)) g.DrawLine(p, lx, r.Y + r.Height / 2, r.Right - Theme.S(12), r.Y + r.Height / 2);
             }
-        }    }
+        }
+    }
+
+    /// <summary>Texto de uma linha só, centralizado na altura e cortado com reticências (no meio, se for um caminho).</summary>
+    internal class LineLabel : Control
+    {
+        private bool pathEllipsis;
+
+        public LineLabel()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
+        }
+
+        public bool PathEllipsis { get { return pathEllipsis; } set { pathEllipsis = value; Invalidate(); } }
+
+        protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); Invalidate(); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(BackColor);
+            string text = pathEllipsis ? Theme.MiddleEllipsis(e.Graphics, Text, Font, Width) : Text;
+            TextRenderer.DrawText(e.Graphics, text, Font, ClientRectangle, ForeColor, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix |
+                TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+        }
+    }
 }

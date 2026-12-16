@@ -105,6 +105,13 @@ namespace DesinstaladorCompleto
             new Regex(@"^SOFTWARE\\WOW6432Node\\Classes\\CLSID\\\{[0-9A-Fa-f-]+\}$", RegexOptions.IgnoreCase),
             new Regex(@"^SOFTWARE(\\WOW6432Node)?\\Clients\\[^\\]+\\[^\\]+$", RegexOptions.IgnoreCase),
             new Regex(@"^SYSTEM\\CurrentControlSet\\Services\\[^\\]+$", RegexOptions.IgnoreCase),
+            // Rastros que o Windows guarda por programa: notificações, ícone da bandeja, bloco do Iniciar, permissões e diagnóstico
+            new Regex(@"^SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\(Notifications\\Settings|PushNotifications\\Backup)\\[^\\]+$", RegexOptions.IgnoreCase),
+            new Regex(@"^SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Start\\TileProperties\\W~[^\\]+(\\[^\\]+)+$", RegexOptions.IgnoreCase),
+            new Regex(@"^SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\[^\\]+\\NonPackaged\\[^\\]+$", RegexOptions.IgnoreCase),
+            new Regex(@"^Control Panel\\NotifyIconSettings\\[^\\]+$", RegexOptions.IgnoreCase),
+            new Regex(@"^SOFTWARE(\\WOW6432Node)?\\Microsoft\\Tracing\\[^\\]+_(RASAPI32|RASMANCS)$", RegexOptions.IgnoreCase),
+            new Regex(@"^SOFTWARE\\Microsoft\\RADAR\\HeapLeakDetection\\DiagnosedApplications\\[^\\]+$", RegexOptions.IgnoreCase),
         };
 
         private static readonly HashSet<string> deniedSoftwareRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -157,7 +164,7 @@ namespace DesinstaladorCompleto
                 "Downloads", "source", @"source\repos", "Saved Games", "Contacts", "Links", "Searches", "3D Objects",
                 "Favorites", "Documents", "Desktop", "Pictures", "Music", "Videos", "AppData", @"AppData\LocalLow",
                 "Dropbox", "Google Drive", "iCloudDrive", "OneDrive", "repos", "projects", "Projetos", "dev", "workspace",
-                "git", "Meus Documentos"
+                "git", "Meus Documentos", ".config", ".local", @".local\share", @".local\state", @".local\bin", ".cache"
             };
             foreach (string s in profileSubs) P(Folders.Sub(profile, s));
 

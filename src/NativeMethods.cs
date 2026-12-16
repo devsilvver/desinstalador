@@ -91,6 +91,33 @@ namespace DesinstaladorCompleto
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
 
+        [DllImport("user32.dll")]
+        public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct SCROLLINFO { public int cbSize, fMask, nMin, nMax, nPage, nPos, nTrackPos; }
+
+        [DllImport("user32.dll")]
+        public static extern bool GetScrollInfo(IntPtr hWnd, int bar, ref SCROLLINFO info);
+
+        [DllImport("user32.dll")]
+        public static extern int GetWindowLong(IntPtr hWnd, int index);
+
+        [DllImport("user32.dll")]
+        public static extern int SetWindowLong(IntPtr hWnd, int index, int value);
+
+        [DllImport("shell32.dll")]
+        private static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags, IntPtr token, out IntPtr path);
+
+        /// <summary>Caminho de uma pasta conhecida do Windows pelo GUID (null se não existir).</summary>
+        public static string KnownFolderPath(Guid id)
+        {
+            IntPtr p = IntPtr.Zero;
+            try { return SHGetKnownFolderPath(id, 0x4000 /* não verificar */, IntPtr.Zero, out p) == 0 ? Marshal.PtrToStringUni(p) : null; }
+            catch { return null; }
+            finally { if (p != IntPtr.Zero) Marshal.FreeCoTaskMem(p); }
+        }
+
         public static readonly IntPtr HWND_BROADCAST = new IntPtr(0xffff);
         public const uint WM_SETTINGCHANGE = 0x001A;
         public const uint SMTO_ABORTIFHUNG = 0x0002;
