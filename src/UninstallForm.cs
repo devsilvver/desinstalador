@@ -97,6 +97,7 @@ namespace DesinstaladorCompleto
             {
                 tglRecycle.Location = new Point(listHeader.Width - tglRecycle.Width - S(14), S(6));
                 lblListSub.SetBounds(S(14), S(36), listHeader.Width - S(28), S(20));
+                listHeader.Invalidate();   // a legenda é desenhada e muda de lugar
             };
             listHeader.Paint += PaintLegend;
 
@@ -152,6 +153,7 @@ namespace DesinstaladorCompleto
             Controls.Add(header);
 
             var tips = new ToolTip();
+            Theme.AttachToolTip(this, tips);
             tips.SetToolTip(btnAll, "Marca todos os itens da lista");
             tips.SetToolTip(btnNone, "Desmarca todos os itens da lista");
             tips.SetToolTip(btnLog, "Mostra ou oculta o registro do que o programa está fazendo");
@@ -324,7 +326,7 @@ namespace DesinstaladorCompleto
                     else
                     {
                         Log("Não foi possível criar o ponto de restauração: " + err);
-                        if (MessageBox.Show(this, "Não foi possível criar o ponto de restauração:\n" + err + "\n\nDeseja continuar mesmo assim?",
+                        if (MessageDialog.Show(this, "Não foi possível criar o ponto de restauração:\n" + err + "\n\nDeseja continuar mesmo assim?",
                                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                         {
                             Cancelled("Operação cancelada. Nada foi alterado.");
@@ -341,7 +343,7 @@ namespace DesinstaladorCompleto
                         List<Process> procs = await Task.Run(() => ProcessUtil.FindUnder(new[] { dir }));
                         if (procs.Count > 0)
                         {
-                            DialogResult ans = MessageBox.Show(this,
+                            DialogResult ans = MessageDialog.Show(this,
                                 "Os seguintes processos do programa estão em execução:\n\n" + ProcessUtil.Describe(procs) +
                                 "\nRecomenda-se fechá-los antes de desinstalar. Deseja encerrá-los agora?\n\n" +
                                 "Sim = encerrar   •   Não = continuar sem encerrar   •   Cancelar = desistir",
@@ -377,7 +379,7 @@ namespace DesinstaladorCompleto
                     if (stillInstalled)
                     {
                         Log("O programa ainda aparece como instalado.");
-                        if (MessageBox.Show(this,
+                        if (MessageDialog.Show(this,
                                 "O programa ainda aparece como instalado (a desinstalação pode ter sido cancelada, ter falhado ou exigir reinicialização).\n\n" +
                                 "Deseja procurar resquícios mesmo assim? Os itens serão marcados com mais cautela.",
                                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
@@ -545,8 +547,7 @@ namespace DesinstaladorCompleto
                     }
                     else
                     {
-                        Theme.FillRound(g, cb, S(5), Theme.Surface);
-                        Theme.DrawRound(g, cb, S(5), e.ItemIndex == lv.HotIndex ? Theme.Accent : Theme.BorderStrong, 1.5f);
+                        Theme.RoundBox(g, cb, S(5), Theme.Surface, e.ItemIndex == lv.HotIndex ? Theme.Accent : Theme.BorderStrong, 1.5f);
                     }
                     Color gc;
                     string glyph = CategoryGlyph(it.Category, out gc);
@@ -671,14 +672,14 @@ namespace DesinstaladorCompleto
             sb.AppendLine("Antes da exclusão, será feito um backup (.reg) das chaves e valores do registro.");
             sb.AppendLine();
             sb.Append("Deseja excluir os itens selecionados?");
-            if (MessageBox.Show(this, sb.ToString(), "Confirmar exclusão", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            if (MessageDialog.Show(this, sb.ToString(), "Confirmar exclusão", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 return;
 
             var paths = sel.Where(i => i.Type == LeftoverType.Folder || i.Type == LeftoverType.File).Select(i => i.Path).ToList();
             List<Process> procs = await Task.Run(() => ProcessUtil.FindUnder(paths));
             if (procs.Count > 0)
             {
-                DialogResult ans = MessageBox.Show(this,
+                DialogResult ans = MessageDialog.Show(this,
                     "Os processos abaixo estão sendo executados a partir dos itens que serão excluídos:\n\n" + ProcessUtil.Describe(procs) +
                     "\nDeseja encerrá-los agora?\n\nSim = encerrar   •   Não = tentar excluir assim mesmo   •   Cancelar = voltar",
                     Text, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
@@ -736,7 +737,7 @@ namespace DesinstaladorCompleto
                 }
                 else
                 {
-                    MessageBox.Show(this, rep.Deleted + " item(ns) excluído(s).\n\nBackup do registro salvo em:\n" + rep.BackupDir, "Resultado",
+                    MessageDialog.Show(this, rep.Deleted + " item(ns) excluído(s).\n\nBackup do registro salvo em:\n" + rep.BackupDir, "Resultado",
                         MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
@@ -752,21 +753,21 @@ namespace DesinstaladorCompleto
                 msg.AppendLine();
                 msg.AppendLine("Backup do registro salvo em:");
                 msg.Append(rep.BackupDir);
-                MessageBox.Show(this, msg.ToString(), "Resultado", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageDialog.Show(this, msg.ToString(), "Resultado", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 ToggleLog(true);
             }
             listHeader.Invalidate();
 
             if (rep.Remaining.Count > 0)
             {
-                if (MessageBox.Show(this,
+                if (MessageDialog.Show(this,
                         rep.Remaining.Count + " arquivo(s)/pasta(s) estão em uso e não puderam ser excluídos agora.\n\n" +
                         "Deseja agendar a exclusão para a próxima reinicialização do Windows?\n(Atenção: a exclusão na reinicialização é definitiva, sem Lixeira.)",
                         Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
                 {
                     List<string> remaining = rep.Remaining.ToList();
                     await Task.Run(() => Cleaner.ScheduleOnReboot(remaining, LogFromThread));
-                    MessageBox.Show(this, "Exclusão agendada. Os itens serão removidos quando o computador for reiniciado.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageDialog.Show(this, "Exclusão agendada. Os itens serão removidos quando o computador for reiniciado.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
         }
@@ -800,7 +801,7 @@ namespace DesinstaladorCompleto
                         break;
                 }
             }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            catch (Exception ex) { MessageDialog.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); }
         }
 
         private static void OpenRegedit(RegistryHive hive, string subKey)
@@ -817,13 +818,13 @@ namespace DesinstaladorCompleto
         {
             if (deleting)
             {
-                MessageBox.Show(this, "Aguarde o término da exclusão.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageDialog.Show(this, "Aguarde o término da exclusão.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 e.Cancel = true;
                 return;
             }
             if (runningUninstaller)
             {
-                if (MessageBox.Show(this, "O desinstalador ainda está em execução. Fechar esta janela não o interrompe, mas a varredura de resquícios não será feita.\n\nDeseja fechar mesmo assim?",
+                if (MessageDialog.Show(this, "O desinstalador ainda está em execução. Fechar esta janela não o interrompe, mas a varredura de resquícios não será feita.\n\nDeseja fechar mesmo assim?",
                         Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 {
                     e.Cancel = true;
@@ -836,7 +837,7 @@ namespace DesinstaladorCompleto
             if (working || scanning)
             {
                 e.Cancel = true;
-                MessageBox.Show(this, "Aguarde o término da etapa atual.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageDialog.Show(this, "Aguarde o término da etapa atual.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
     }

@@ -33,6 +33,12 @@ namespace DesinstaladorCompleto
             public uint TotalPageFaultCount, TotalProcesses, ActiveProcesses, TotalTerminatedProcesses;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT { public int Left, Top, Right, Bottom; }
+
+        [DllImport("user32.dll")]
+        public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+
         public const uint CREATE_SUSPENDED = 0x00000004;
         public const int JobObjectBasicAccountingInformation = 1;
         public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;

@@ -37,8 +37,9 @@ na lista de resquícios, `Espaço` marca/desmarca e `Ctrl+A` seleciona todos. Co
 em foco já pesquisa.
 
 **Tema claro ou escuro**: por padrão o programa segue o tema do Windows (*Configurações → Personalização →
-Cores → Modo de aplicativo*) e muda sozinho quando você troca o tema do Windows. Pelo botão **Tema**, no canto
-superior direito, dá para fixar **Claro** ou **Escuro**. A escolha fica salva para as próximas vezes.
+Cores → Modo de aplicativo*) e muda sozinho quando você troca o tema do Windows. O botão de sol/lua, no
+canto superior direito, alterna entre claro e escuro, e a escolha fica salva. Se você escolher o mesmo tema do
+Windows, o programa volta a acompanhá-lo.
 
 **Remoção forçada**: para programas com desinstalador quebrado ou ausente. Pula o desinstalador e faz
 apenas a varredura de resquícios (também com revisão e confirmação).
@@ -146,6 +147,7 @@ src/
   LeftoverScanner.cs   Procura resquícios (somente leitura)
   Cleaner.cs           Backup + exclusão dos itens confirmados
   SafetyGuard.cs       Regras do que NUNCA pode ser excluído
+  MessageDialog.cs     Janelas de aviso com as cores do tema
   Theme.cs, Controls.cs  Temas claro/escuro (segue o Windows) e controles desenhados à mão
   Util.cs, RegUtil.cs, SystemHelpers.cs, NativeMethods.cs
 tests/

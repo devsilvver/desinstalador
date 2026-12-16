@@ -229,6 +229,36 @@ namespace DesinstaladorCompleto
             return null;
         }
 
+        /// <summary>
+        /// Ícone que sumiria no fundo do tema (branco no claro, preto no escuro) ganha uma placa de contraste atrás.
+        /// Nos outros casos devolve a própria imagem.
+        /// </summary>
+        public static Bitmap ForTheme(Bitmap src)
+        {
+            int visible = 0, lost = 0;
+            for (int y = 0; y < src.Height; y++)
+                for (int x = 0; x < src.Width; x++)
+                {
+                    Color c = src.GetPixel(x, y);
+                    if (c.A < 60) continue;
+                    visible++;
+                    int lum = (c.R * 299 + c.G * 587 + c.B * 114) / 1000;
+                    if (Theme.IsDark ? lum < 70 : lum > 215) lost++;
+                }
+            if (visible == 0 || lost < visible * 0.9) return src;
+            int size = src.Width, inset = Math.Max(2, size / 6);
+            var bmp = new Bitmap(size, size);
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                Theme.FillRound(g, new Rectangle(0, 0, size, size), size / 5, Theme.IsDark ? Color.FromArgb(229, 231, 235) : Color.FromArgb(75, 85, 99));
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(src, inset, inset, size - inset * 2, size - inset * 2);
+            }
+            return bmp;
+        }
+
         public static Bitmap Resize(Image src, int size)
         {
             var bmp = new Bitmap(size, size);

@@ -184,6 +184,15 @@ namespace DesinstaladorCompleto
             ApplyPalette(Resolve(newMode));
         }
 
+        /// <summary>
+        /// Alterna entre claro e escuro. Se o tema escolhido for o mesmo do Windows, volta a acompanhar o Windows.
+        /// </summary>
+        public static void Toggle()
+        {
+            bool dark = !IsDark;
+            SetMode(dark == SystemPrefersDark() ? ThemeMode.Sistema : dark ? ThemeMode.Escuro : ThemeMode.Claro);
+        }
+
         /// <summary>Verdadeiro quando o Windows está configurado com o modo escuro para aplicativos.</summary>
         public static bool SystemPrefersDark()
         {
@@ -298,16 +307,42 @@ namespace DesinstaladorCompleto
         {
             if (!c.IsHandleCreated) return;
             if (c is ListView || (c is TextBox && ((TextBox)c).Multiline)) Native.ApplyControlTheme(c.Handle, p.IsDark);
+            if (c is ListView)
+            {
+                IntPtr tip = NativeMethods.SendMessage(c.Handle, 0x104E /* LVM_GETTOOLTIPS */, IntPtr.Zero, IntPtr.Zero);
+                if (tip != IntPtr.Zero) Native.ApplyControlTheme(tip, p.IsDark);
+            }
+        }
+
+        private static readonly PropertyInfo tipHandle = typeof(ToolTip).GetProperty("Handle", BindingFlags.NonPublic | BindingFlags.Instance);
+
+        /// <summary>Faz as dicas (ao parar o mouse) acompanharem o tema.</summary>
+        public static void AttachToolTip(Form form, ToolTip tip)
+        {
+            if (tipHandle == null) return;
+            // Nunca no evento Popup: trocar o tema ali faz o Windows reexibir a dica sem parar e o programa trava
+            EventHandler apply = (s, e) => Native.ApplyControlTheme((IntPtr)tipHandle.GetValue(tip, null), p.IsDark);
+            form.Shown += apply;
+            Changed += apply;
+            form.FormClosed += (s, e) => Changed -= apply;
         }
 
         /// <summary>Aplica as cores do tema a um menu (de contexto ou suspenso).</summary>
         public static void RetintMenu(ToolStrip menu)
         {
-            if (!(menu.Renderer is ThemedMenuRenderer)) menu.Renderer = new ThemedMenuRenderer();
+            if (!(menu.Renderer is ThemedMenuRenderer))
+            {
+                menu.Renderer = new ThemedMenuRenderer();
+                menu.HandleCreated += (s, e) => Native.RoundPopup(((Control)s).Handle, BorderStrong);
+            }
+            if (menu.IsHandleCreated) Native.RoundPopup(menu.Handle, BorderStrong);
             menu.BackColor = Surface;
             menu.ForeColor = Text;
             menu.Invalidate();
         }
+
+        /// <summary>Verdadeiro quando o próprio Windows arredonda e contorna os menus (Windows 11).</summary>
+        public static bool SystemRoundsPopups { get { return Native.CanRound; } }
 
         public static readonly float Scale;
         public static readonly string GlyphFontName;
@@ -375,18 +410,47 @@ namespace DesinstaladorCompleto
             return path;
         }
 
+        // Com PixelOffsetMode.Half a coordenada inteira é a borda do pixel. Sem isso o GDI+ desenha meio pixel deslocado:
+        // o topo e a esquerda saem borrados e os cantos da direita e de baixo, cortados.
+
         public static void FillRound(Graphics g, Rectangle r, int radius, Color fill)
         {
+            FillRound(g, (RectangleF)r, radius, fill);
+        }
+
+        private static void FillRound(Graphics g, RectangleF r, float radius, Color fill)
+        {
+            PixelOffsetMode old = g.PixelOffsetMode;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
             using (GraphicsPath p = RoundRect(r, radius))
             using (var b = new SolidBrush(fill))
                 g.FillPath(b, p);
+            g.PixelOffsetMode = old;
         }
 
         public static void DrawRound(Graphics g, Rectangle r, int radius, Color border, float width = 1f)
         {
-            using (GraphicsPath p = RoundRect(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), radius))
+            PixelOffsetMode old = g.PixelOffsetMode;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            using (GraphicsPath p = RoundRect(new RectangleF(r.X + width / 2, r.Y + width / 2, r.Width - width, r.Height - width), radius - width / 2))
             using (var pen = new Pen(border, width))
                 g.DrawPath(pen, p);
+            g.PixelOffsetMode = old;
+        }
+
+        /// <summary>Caixa arredondada com fundo e borda (o fundo fica por dentro da borda, sem vazar nos cantos).</summary>
+        public static void RoundBox(Graphics g, Rectangle r, int radius, Color fill, Color border, float width = 1f)
+        {
+            FillRound(g, new RectangleF(r.X + width / 2, r.Y + width / 2, r.Width - width, r.Height - width), radius - width / 2, fill);
+            DrawRound(g, r, radius, border, width);
+        }
+
+        public static void FillCircle(Graphics g, RectangleF r, Color fill)
+        {
+            PixelOffsetMode old = g.PixelOffsetMode;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            using (var b = new SolidBrush(fill)) g.FillEllipse(b, r);
+            g.PixelOffsetMode = old;
         }
 
         public static void DrawGlyph(Graphics g, string glyph, float sizePt, Color color, Rectangle bounds)
@@ -430,13 +494,13 @@ namespace DesinstaladorCompleto
         }
 
         /// <summary>Gera um bitmap com um ícone da fonte de símbolos do Windows.</summary>
-        public static Bitmap GlyphBitmap(string glyph, int size, Color color)
+        public static Bitmap GlyphBitmap(string glyph, int size, Color color, float ratio = 0.62f)
         {
             var bmp = new Bitmap(size, size);
             using (Graphics g = Graphics.FromImage(bmp))
             {
                 g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                using (var f = new Font(GlyphFontName, size * 0.62f, GraphicsUnit.Pixel))
+                using (var f = new Font(GlyphFontName, size * ratio, GraphicsUnit.Pixel))
                 using (var b = new SolidBrush(color))
                 using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                     g.DrawString(glyph, f, b, new RectangleF(0, 0, size, size), sf);
@@ -510,6 +574,22 @@ namespace DesinstaladorCompleto
                 catch { }
             }
 
+            public static bool CanRound { get { return build >= 22000; } }
+
+            /// <summary>Cantos arredondados e contorno de um menu, feitos pelo Windows 11.</summary>
+            public static void RoundPopup(IntPtr hwnd, Color border)
+            {
+                if (!CanRound) return;
+                try
+                {
+                    int corner = 2;   // DWMWCP_ROUND
+                    DwmSetWindowAttribute(hwnd, 33, ref corner, sizeof(int));   // DWMWA_WINDOW_CORNER_PREFERENCE
+                    int c = ColorTranslator.ToWin32(border);
+                    DwmSetWindowAttribute(hwnd, 34, ref c, sizeof(int));        // DWMWA_BORDER_COLOR
+                }
+                catch { }
+            }
+
             /// <summary>Barra de título escura ou clara.</summary>
             public static void ApplyWindowTheme(Form f, bool dark)
             {
@@ -519,6 +599,14 @@ namespace DesinstaladorCompleto
                     int v = dark ? 1 : 0;
                     int attr = build >= 18985 ? 20 : 19;   // DWMWA_USE_IMMERSIVE_DARK_MODE
                     DwmSetWindowAttribute(f.Handle, attr, ref v, sizeof(int));
+                    if (CanRound)
+                    {
+                        // Windows 11: barra de título na cor do tema, e não na cor de destaque do Windows
+                        int caption = ColorTranslator.ToWin32(Surface), text = ColorTranslator.ToWin32(Text), border = ColorTranslator.ToWin32(BorderStrong);
+                        DwmSetWindowAttribute(f.Handle, 35, ref caption, sizeof(int));   // DWMWA_CAPTION_COLOR
+                        DwmSetWindowAttribute(f.Handle, 36, ref text, sizeof(int));      // DWMWA_TEXT_COLOR
+                        DwmSetWindowAttribute(f.Handle, 34, ref border, sizeof(int));    // DWMWA_BORDER_COLOR
+                    }
                     // Força o Windows a redesenhar a moldura com a nova cor
                     SetWindowPos(f.Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020);
                 }
@@ -553,17 +641,37 @@ namespace DesinstaladorCompleto
     {
         public ThemedMenuRenderer() : base(new ThemedColorTable()) { RoundedEdges = false; }
 
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            if (!Theme.SystemRoundsPopups) base.OnRenderToolStripBorder(e);   // no Windows 11 o contorno arredondado é do sistema
+        }
+
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            if (!e.Item.Selected || !e.Item.Enabled) return;
+            SmoothingMode old = e.Graphics.SmoothingMode;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            Theme.FillRound(e.Graphics, new Rectangle(Theme.S(4), 0, e.Item.Width - Theme.S(8), e.Item.Height), Theme.S(5), Theme.Neutral);
+            e.Graphics.SmoothingMode = old;
+        }
+
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
             e.TextColor = e.Item.Enabled ? Theme.Text : Theme.TextSubtle;
+            e.TextRectangle = new Rectangle(e.TextRectangle.X, 0, e.TextRectangle.Width, e.Item.Height);
+            e.TextFormat |= TextFormatFlags.VerticalCenter;
             base.OnRenderItemText(e);
         }
 
-        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+        protected override void OnRenderItemImage(ToolStripItemImageRenderEventArgs e)
         {
-            Rectangle r = e.ImageRectangle;
-            if (r.Width <= 0) r = new Rectangle(Theme.S(4), 0, Theme.S(20), e.Item.Height);
-            Theme.DrawGlyph(e.Graphics, Glyphs.Check, 9f, Theme.Accent, new Rectangle(r.X, 0, r.Width, e.Item.Height));
+            if (e.Image == null) return;
+            e.Graphics.DrawImage(e.Image, Theme.S(10), (e.Item.Height - e.Image.Height) / 2, e.Image.Width, e.Image.Height);
+        }
+
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            using (var b = new SolidBrush(Theme.Border)) e.Graphics.FillRectangle(b, Theme.S(10), e.Item.Height / 2, e.Item.Width - Theme.S(20), 1);
         }
 
         protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
@@ -598,7 +706,9 @@ namespace DesinstaladorCompleto
     /// <summary>Códigos dos ícones da fonte "Segoe MDL2 Assets" / "Segoe Fluent Icons".</summary>
     internal static class Glyphs
     {
-        public const string ColorTheme = "";
+        public const string Sun = "\uE706";
+        public const string Moon = "\uE708";
+        public const string Question = "\uE897";
         public const string Delete = "";
         public const string Search = "";
         public const string Refresh = "";

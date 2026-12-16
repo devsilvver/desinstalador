@@ -22,7 +22,6 @@ namespace DesinstaladorCompleto
 
         // cabeçalho / barra de ferramentas
         private readonly ModernButton btnRefresh, btnTheme;
-        private readonly ContextMenuStrip themeMenu;
         private readonly Label lblSub;
         private readonly SearchBox search;
         private readonly ModernButton segAll, segPrograms, segStore;
@@ -31,6 +30,7 @@ namespace DesinstaladorCompleto
         private readonly Panel toolbar;
 
         // lista
+        private readonly CardPanel listCard;
         private readonly ModernListView lv;
         private readonly Label lblListEmpty;
 
@@ -49,6 +49,7 @@ namespace DesinstaladorCompleto
 
         private readonly Timer searchTimer = new Timer { Interval = 200 };
         private readonly Dictionary<string, Bitmap> icons = new Dictionary<string, Bitmap>();
+        private readonly Dictionary<string, Bitmap> listIcons = new Dictionary<string, Bitmap>();   // os de cima, ajustados ao tema atual
         private readonly Dictionary<string, Bitmap> bigIcons = new Dictionary<string, Bitmap>();
         private Bitmap defaultIcon, storeIcon;
 
@@ -86,7 +87,7 @@ namespace DesinstaladorCompleto
                 Font = Theme.Small, ForeColor = Theme.HeaderSubtext, BackColor = Color.Transparent, AutoSize = true, Location = new Point(S(76), S(46))
             };
             btnRefresh = new ModernButton { Kind = ButtonKind.OnAccent, Glyph = Glyphs.Refresh, Text = "Atualizar lista", AutoSize = true, Anchor = AnchorStyles.Top | AnchorStyles.Right };
-            btnTheme = new ModernButton { Kind = ButtonKind.OnAccent, Glyph = Glyphs.ColorTheme, Text = "Tema", AutoSize = true, Anchor = AnchorStyles.Top | AnchorStyles.Right };
+            btnTheme = new ModernButton { Kind = ButtonKind.OnAccent, Text = "", GlyphSize = 13f, Size = new Size(S(36), S(36)), Anchor = AnchorStyles.Top | AnchorStyles.Right };
             header.Controls.AddRange(new Control[] { logo, lblTitle, lblSub, btnTheme, btnRefresh });
             header.Resize += (s, e) =>
             {
@@ -94,9 +95,9 @@ namespace DesinstaladorCompleto
                 btnTheme.Location = new Point(btnRefresh.Left - btnTheme.Width - S(8), btnRefresh.Top);
             };
             tips.SetToolTip(btnRefresh, "Recarregar a lista de programas (F5)");
-            tips.SetToolTip(btnTheme, "Escolher o tema: o mesmo do Windows, claro ou escuro");
-            themeMenu = BuildThemeMenu();
-            btnTheme.Click += (s, e) => themeMenu.Show(btnTheme, new Point(btnTheme.Width - themeMenu.GetPreferredSize(Size.Empty).Width, btnTheme.Height + S(4)));
+            Theme.AttachToolTip(this, tips);
+            UpdateThemeButton();
+            btnTheme.Click += (s, e) => Theme.Toggle();
 
             // ================================================== barra de ferramentas
             toolbar = new Panel { Dock = DockStyle.Top, Height = S(66), BackColor = Theme.Background };
@@ -114,7 +115,7 @@ namespace DesinstaladorCompleto
 
             // ================================================== conteúdo
             var content = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Background, Padding = new Padding(S(20), 0, S(20), S(10)) };
-            var listCard = new CardPanel { Dock = DockStyle.Fill };
+            listCard = new CardPanel { Dock = DockStyle.Fill };
             lv = new ModernListView { Dock = DockStyle.Fill, MultiSelect = false };
             lv.SetRowHeight(S(52));
             lv.Columns.Add("Programa", S(380));
@@ -134,6 +135,7 @@ namespace DesinstaladorCompleto
             listCard.Controls.Add(new SlimScrollBar(lv));
             listCard.Controls.Add(lblListEmpty);
             lblListEmpty.BringToFront();
+            listCard.Resize += (s, e) => FitRows();
 
             details = new CardPanel { Dock = DockStyle.Right, Width = S(340), Padding = new Padding(S(22)) };
             var spacer = new Panel { Dock = DockStyle.Right, Width = S(16), BackColor = Theme.Background };
@@ -260,27 +262,13 @@ namespace DesinstaladorCompleto
 
         // ------------------------------------------------------------------ tema
 
-        private ContextMenuStrip BuildThemeMenu()
+        /// <summary>O botão mostra o tema para o qual vai mudar: sol no escuro, lua no claro.</summary>
+        private void UpdateThemeButton()
         {
-            var menu = new ContextMenuStrip { Font = Theme.Body, ShowImageMargin = false, ShowCheckMargin = true };
-            var items = new[]
-            {
-                new ToolStripMenuItem("Usar o tema do Windows") { Tag = ThemeMode.Sistema },
-                new ToolStripMenuItem("Claro") { Tag = ThemeMode.Claro },
-                new ToolStripMenuItem("Escuro") { Tag = ThemeMode.Escuro }
-            };
-            foreach (ToolStripMenuItem it in items)
-            {
-                it.Padding = new Padding(0, S(3), 0, S(3));
-                it.Click += (s, e) => Theme.SetMode((ThemeMode)((ToolStripItem)s).Tag);
-                menu.Items.Add(it);
-            }
-            menu.Opening += (s, e) =>
-            {
-                foreach (ToolStripMenuItem it in items) it.Checked = (ThemeMode)it.Tag == Theme.Mode;
-            };
-            Theme.RetintMenu(menu);
-            return menu;
+            string text = Theme.IsDark ? "Mudar para o tema claro" : "Mudar para o tema escuro";
+            btnTheme.Glyph = Theme.IsDark ? Glyphs.Sun : Glyphs.Moon;
+            btnTheme.AccessibleName = text;
+            tips.SetToolTip(btnTheme, text);
         }
 
         private void OnThemeChanged(object sender, EventArgs e)
@@ -292,10 +280,11 @@ namespace DesinstaladorCompleto
             oldDefault.Dispose();
             oldStore.Dispose();
             bigIcons.Clear();
+            listIcons.Clear();
             ContextMenuStrip oldMenu = lv.ContextMenuStrip;
             BuildContextMenu();
             if (oldMenu != null) oldMenu.Dispose();
-            Theme.RetintMenu(themeMenu);
+            UpdateThemeButton();
             lblSub.ForeColor = Theme.HeaderSubtext;
             UpdateDetails();
             lv.Invalidate();
@@ -326,6 +315,13 @@ namespace DesinstaladorCompleto
             tglSystem.Location = new Point(x + S(14), y + (h - tglSystem.Height) / 2);
             lblCount.Location = new Point(toolbar.Width - lblCount.Width - S(22), y + (h - lblCount.Height) / 2);
             lblCount.Visible = lblCount.Left > tglSystem.Right + S(10);
+        }
+
+        /// <summary>Ajusta a altura da lista para caber um número inteiro de linhas (sem uma fatia de linha cortada embaixo).</summary>
+        private void FitRows()
+        {
+            int pad = S(6), bottom = pad + lv.LeftoverHeight(listCard.Height - pad * 2);
+            if (listCard.Padding.Bottom != bottom) listCard.Padding = new Padding(pad, pad, pad, bottom);
         }
 
         private void LayoutDetails()
@@ -381,13 +377,14 @@ namespace DesinstaladorCompleto
         private void BuildContextMenu()
         {
             var menu = new ContextMenuStrip { Font = Theme.Body, ShowImageMargin = true, ImageScalingSize = new Size(S(16), S(16)) };
-            Func<string, Color, Image> img = (g, c) => Theme.GlyphBitmap(g, S(16), c);
+            Func<string, Color, Image> img = (g, c) => Theme.GlyphBitmap(g, S(16), c, 0.94f);
             menu.Items.Add("Desinstalar...", img(Glyphs.Delete, Theme.Danger), (s, e) => StartUninstall(false));
             menu.Items.Add("Remoção forçada...", img(Glyphs.Broom, Theme.Warning), (s, e) => StartUninstall(true));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Abrir pasta de instalação", img(Glyphs.FolderOpen, Theme.Accent), (s, e) => OpenInstallFolder());
             menu.Items.Add("Detalhes técnicos", img(Glyphs.Info, Theme.Accent), (s, e) => ShowDetails());
             menu.Items.Add("Copiar nome", img(Glyphs.Document, Theme.TextMuted), (s, e) => { var p = Selected(); if (p != null) Clipboard.SetText(p.DisplayName); });
+            foreach (ToolStripItem it in menu.Items) if (it is ToolStripMenuItem) it.Padding = new Padding(0, S(4), 0, S(4));
             menu.Opening += (s, e) => { if (Selected() == null) e.Cancel = true; };
             Theme.RetintMenu(menu);
             lv.ContextMenuStrip = menu;
@@ -433,11 +430,12 @@ namespace DesinstaladorCompleto
                     return dict;
                 });
                 foreach (var kv in loaded) icons[kv.Key] = kv.Value;
+                listIcons.Clear();
                 lv.Invalidate();
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "Erro ao carregar a lista de programas:\n\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageDialog.Show(this, "Erro ao carregar a lista de programas:\n\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
             {
@@ -462,7 +460,8 @@ namespace DesinstaladorCompleto
         private Bitmap SmallIcon(InstalledProgram p)
         {
             Bitmap b;
-            if (icons.TryGetValue(p.Id, out b)) return b;
+            if (listIcons.TryGetValue(p.Id, out b)) return b;
+            if (icons.TryGetValue(p.Id, out b)) return listIcons[p.Id] = IconUtil.ForTheme(b);
             return p.Kind == ProgramKind.StoreApp ? storeIcon : defaultIcon;
         }
 
@@ -471,7 +470,8 @@ namespace DesinstaladorCompleto
             Bitmap b;
             if (!bigIcons.TryGetValue(p.Id, out b))
             {
-                b = LoadIcon(p, S(56)) ?? Theme.GlyphBitmap(p.Kind == ProgramKind.StoreApp ? Glyphs.Store : Glyphs.App, S(56), Theme.TextSubtle);
+                b = LoadIcon(p, S(56));
+                b = b != null ? IconUtil.ForTheme(b) : Theme.GlyphBitmap(p.Kind == ProgramKind.StoreApp ? Glyphs.Store : Glyphs.App, S(56), Theme.TextSubtle);
                 bigIcons[p.Id] = b;
             }
             return b;
@@ -519,6 +519,7 @@ namespace DesinstaladorCompleto
             }
             lv.ListViewItemSorter = new ItemComparer(lv.SortColumn, lv.SortAscending);
             lv.EndUpdate();
+            FitRows();
             lv.CheckScroll();
             lv.RefreshHot();
             if (PreviewSelect != null && lv.SelectedItems.Count == 0)
@@ -712,7 +713,7 @@ namespace DesinstaladorCompleto
             InstalledProgram p = Selected();
             if (p == null)
             {
-                MessageBox.Show(this, "Selecione um programa na lista.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageDialog.Show(this, "Selecione um programa na lista.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
@@ -720,7 +721,7 @@ namespace DesinstaladorCompleto
             {
                 if (p.Kind == ProgramKind.StoreApp && p.NoRemove)
                 {
-                    MessageBox.Show(this, "\"" + p.DisplayName + "\" é um componente essencial do Windows e não pode ser removido.",
+                    MessageDialog.Show(this, "\"" + p.DisplayName + "\" é um componente essencial do Windows e não pode ser removido.",
                         Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
@@ -761,7 +762,7 @@ namespace DesinstaladorCompleto
 
         private bool Ask(string msg)
         {
-            return MessageBox.Show(this, msg, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+            return MessageDialog.Show(this, msg, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         }
 
         private void OpenInstallFolder()
@@ -770,7 +771,7 @@ namespace DesinstaladorCompleto
             if (p == null) return;
             string dir = PathUtil.Normalize(p.InstallLocation);
             if (dir != null && Directory.Exists(dir)) Process.Start("explorer.exe", "\"" + dir + "\"");
-            else MessageBox.Show(this, "A pasta de instalação não foi informada pelo programa ou não existe.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            else MessageDialog.Show(this, "A pasta de instalação não foi informada pelo programa ou não existe.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void ShowDetails()
@@ -796,7 +797,7 @@ namespace DesinstaladorCompleto
                 if (p.IsSystemComponent) sb.AppendLine("Componente do sistema (oculto no Painel de Controle)");
                 if (p.IsUpdate) sb.AppendLine("Atualização");
             }
-            MessageBox.Show(this, sb.ToString(), "Detalhes técnicos", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageDialog.Show(this, sb.ToString(), "Detalhes técnicos", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }
 }
